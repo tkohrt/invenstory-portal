@@ -14,6 +14,8 @@ export interface RfpResultRow {
   gate_result: string; gate_blockers: { gate: string; reason: string }[]; gate_checks: { gate: string; reason: string }[];
   lift_class: string | null; lift_hours: string | null; deal_breaker: string | null; strategic_note: string | null;
   admin_triage: string | null; first_seen_at: string; verified_at: string;
+  /** Patch A and B (0104): which list of the client email the row is on, and the client's own tap. Absent before 0104. */
+  net?: "best" | "wide" | null; region?: string | null; client_triage?: string | null;
   rfp_notice: { title: string; agency: string | null; notice_type_raw: string | null; set_aside: string | null; naics: string[]; due_at: string | null; due_date_only: boolean; description_url: string | null; solicitation_number: string | null } | null;
 }
 const ORDER: Bucket[] = ["draft_submit", "open_response", "upcoming", "no_source", "spend_nothing"];
@@ -87,6 +89,9 @@ export default function RfpResultsView({ tenantId, orgName, rows, missing, lastR
                     {r.fit && <> · Fit {r.fit}</>}
                     {r.lift_hours && <> · Lift {r.lift_hours}</>}
                     {r.gate_result !== "open" && <> · Gates: {r.gate_result}</>}
+                    {r.net && <> · Email: {r.net === "best" ? "Best fits" : "Wide net"}</>}
+                    {r.region && r.region !== "unknown" && <> · Region: {r.region}</>}
+                    {r.client_triage && <> · <b>Client: {r.client_triage === "worth_a_look" ? "worth a look" : "not for us"}</b></>}
                   </div>
                   {r.rationale && <div className="wc-sub" style={{ margin: "2px 0" }}>{r.rationale}</div>}
                   {r.gate_blockers.map((g, i) => <div key={`b${i}`} className="gov-warn" style={{ marginTop: 4 }}>{g.reason}</div>)}

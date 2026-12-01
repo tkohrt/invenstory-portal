@@ -60,6 +60,8 @@ const TENANT_SCOPED = new Set([
   // What the client saw before the portal, and what it watches (0104). The
   // marketing golden set (rfp_golden_row) is For Granted's own, like BKL's.
   "rfp_history", "rfp_watch",
+  // The client email's editions and taps (0106).
+  "rfp_email", "rfp_feedback",
 ]);
 // app_user is tenant-scoped but identity lookups legitimately key on auth_id.
 const IDENTITY_OK = new Set(["app_user"]);

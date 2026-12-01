@@ -23,7 +23,13 @@ export async function GET(req: Request) {
   const { data, error } = await db.from("feature_visibility")  // tenant-safe: cron sweep across tenants; each run below is scoped to one tenant
     .select("tenant_id").eq("feature_key", RFP_ENGINE_KEY).eq("visible", true);
   if (error) return NextResponse.json({ error: "could not read the switch" }, { status: 500 });
-  const tenants = ((data ?? []) as { tenant_id: string }[]).map(r => r.tenant_id);
+  let tenants = ((data ?? []) as { tenant_id: string }[]).map(r => r.tenant_id);
+  // Patch B: clients set to daily are scanned by /api/cron/rfp-daily instead.
+  if (tenants.length) {
+    const { data: daily, error: dErr } = await db.from("rfp_profile").select("tenant_id")  // tenant-safe: cron sweep, filtered to the tenants with the engine on
+      .in("tenant_id", tenants).eq("scan_cadence", "daily");
+    if (!dErr) { const skip = new Set(((daily ?? []) as { tenant_id: string }[]).map(r => r.tenant_id)); tenants = tenants.filter(t => !skip.has(t)); }
+  }
   if (tenants.length > MAX_TENANTS) console.error(`[rfp-scan] ${tenants.length} clients on; running the first ${MAX_TENANTS}. Raise MAX_TENANTS or split the cron.`);
 
   const results: { tenantId: string; ok: boolean; error?: string; counts?: unknown }[] = [];

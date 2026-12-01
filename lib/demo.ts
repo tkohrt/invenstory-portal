@@ -66,6 +66,8 @@ export const DEMO_WIPE_TABLES: readonly string[] = [
   "rfp_eligible", "rfp_run", "rfp_profile",
   // The RFP Scout's history and watches (0104).
   "rfp_history", "rfp_watch",
+  // The client email (0106): taps before the editions they point to.
+  "rfp_feedback", "rfp_email",
 ];
 
 /**

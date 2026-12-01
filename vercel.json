@@ -1,10 +1,29 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
-    { "path": "/api/cron/digest", "schedule": "0 13 * * 1" },
-    { "path": "/api/cron/digest", "schedule": "0 15 * * 1" },
-    { "path": "/api/cron/recheck", "schedule": "30 13 * * 1" },
-    { "path": "/api/cron/rfp-scan", "schedule": "30 14 * * 1" },
-    { "path": "/api/cron/signals", "schedule": "0 12 * * 1,4" }
+    {
+      "path": "/api/cron/digest",
+      "schedule": "0 13 * * 1"
+    },
+    {
+      "path": "/api/cron/digest",
+      "schedule": "0 15 * * 1"
+    },
+    {
+      "path": "/api/cron/recheck",
+      "schedule": "30 13 * * 1"
+    },
+    {
+      "path": "/api/cron/rfp-scan",
+      "schedule": "30 14 * * 1"
+    },
+    {
+      "path": "/api/cron/signals",
+      "schedule": "0 12 * * 1,4"
+    },
+    {
+      "path": "/api/cron/rfp-daily",
+      "schedule": "45 11 * * 1-5"
+    }
   ]
 }

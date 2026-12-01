@@ -1,0 +1,158 @@
+// The client's RFP email, assembled and rendered (patch B of the Underdogs
+// sprint, 1 Dec 2026). Pure, tested in tests/portal/rfp-email.test.ts. The
+// server gathers the rows (lib/server/rfp-email.ts); this decides what goes
+// in, in what order, and how it reads.
+//
+// Sections, in the plan's order (section 7, "The daily email"):
+//   Top 3 actions      a named organization, the action, the deadline
+//   Best fits          net = best, new since the last edition
+//   Wide net           net = wide, new since the last edition, labelled stretches
+//   Due within 14 days already sent, not turned down, closing soon
+//   Early warning      re-bid windows opening in the next 60 days
+// Every opportunity row carries Worth a look and Not for us.
+//
+// Everything from a notice is text the portal did not write: escaped here.
+
+export interface EmailRow {
+  noticeId: string; title: string; agency: string | null;
+  dueAt: string | null; dueDateOnly: boolean;
+  url: string | null; solicitation: string | null;
+  contactName: string | null; contactEmail: string | null;
+  region: string | null; net: "best" | "wide" | null; action: string; fit: string | null;
+  rationale: string | null; clientQuote: string | null;
+  checks: string[]; scoutNote: string | null;
+  firstSeenAt: string; statedValue: number | null; clientTriage: string | null;
+}
+export interface EmailWatch { org: string; item: string | null; nextWindow: string | null; monitorUrl: string | null }
+export interface EmailInput {
+  client: string; today: Date; lastSentAt: string | null;
+  rows: EmailRow[]; watches: EmailWatch[];
+  link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") => string;
+  portalUrl: string;
+}
+export interface EmailPlan {
+  top: EmailRow[]; best: EmailRow[]; wide: EmailRow[]; due: EmailRow[]; early: (EmailWatch & { opens: string })[];
+  monday: boolean;
+}
+export interface RenderedEmail { subject: string; html: string; text: string; noticeIds: string[]; counts: Record<string, number> }
+
+export const DUE_DAYS = 14, EARLY_DAYS = 60, MAX_PER_SECTION = 25;
+const DAY = 86_400_000;
+
+const dueMs = (r: EmailRow) => r.dueAt ? Date.parse(r.dueAt) : Number.POSITIVE_INFINITY;
+const bySoonest = (a: EmailRow, b: EmailRow) => dueMs(a) - dueMs(b) || a.title.localeCompare(b.title);
+const dayOf = (v: string | null) => { const m = v ? /(\d{4})-(\d{2})-(\d{2})/.exec(v) : null; return m ? `${m[1]}-${m[2]}-${m[3]}` : null; };
+
+/** What goes in. Empty sections are left out; an edition with nothing in it is not sent. */
+export function planEmail(i: EmailInput): EmailPlan {
+  const now = i.today.getTime();
+  const since = i.lastSentAt ? Date.parse(i.lastSentAt) : Number.NEGATIVE_INFINITY;
+  const live = i.rows.filter(r => r.net && r.url && r.clientTriage !== "not_for_us" && dueMs(r) > now);
+  const fresh = live.filter(r => Date.parse(r.firstSeenAt) > since);
+  const best = fresh.filter(r => r.net === "best").sort(bySoonest).slice(0, MAX_PER_SECTION);
+  const wide = fresh.filter(r => r.net === "wide").sort(bySoonest).slice(0, MAX_PER_SECTION);
+  const freshIds = new Set(fresh.map(r => r.noticeId));
+  const due = live.filter(r => !freshIds.has(r.noticeId) && dueMs(r) - now <= DUE_DAYS * DAY).sort(bySoonest).slice(0, MAX_PER_SECTION);
+  const top = [...best, ...wide.filter(r => r.fit === "High" || r.fit === "Medium"), ...due]
+    .filter((r, k, a) => r.dueAt && a.findIndex(x => x.noticeId === r.noticeId) === k).sort(bySoonest).slice(0, 3);
+  const early = i.watches
+    .map(w => ({ ...w, opens: dayOf(w.nextWindow) ?? "" }))
+    .filter(w => w.opens && Date.parse(`${w.opens}T12:00:00Z`) >= now - DAY && Date.parse(`${w.opens}T12:00:00Z`) <= now + EARLY_DAYS * DAY)
+    .sort((a, b) => a.opens.localeCompare(b.opens)).slice(0, 10);
+  return { top, best, wide, due, early, monday: i.today.getUTCDay() === 1 };
+}
+
+export const isEmpty = (p: EmailPlan) => !p.best.length && !p.wide.length && !p.due.length && !p.early.length;
+
+// ------------------------------------------------------------- rendering
+
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const safeUrl = (u: string | null) => { try { const x = new URL(u ?? ""); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
+const longDate = (d: Date) => d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/New_York" });
+export function dueLine(r: Pick<EmailRow, "dueAt" | "dueDateOnly">, today: Date): string {
+  if (!r.dueAt) return "No due date stated";
+  const d = new Date(r.dueAt);
+  // Calendar days in Eastern time: due tomorrow at noon is "tomorrow", not "in 2 days".
+  // A date with no time is stored as midnight UTC of that day: read it in UTC.
+  const tz = r.dueDateOnly ? "UTC" : "America/New_York";
+  const etDay = (x: Date, zone: string) => Date.parse(`${x.toLocaleDateString("en-CA", { timeZone: zone })}T00:00:00Z`);
+  const days = Math.round((etDay(d, tz) - etDay(today, "America/New_York")) / DAY);
+  const when = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })
+    + (r.dueDateOnly ? "" : `, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET`);
+  return `Due ${when} (${days <= 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`})`;
+}
+const ACTION_LINE: Record<string, string> = {
+  bid: "Decide whether to bid", lean_bid: "Read the scope, then bid or pass at the Q&A stage", answer: "Answer the RFI",
+  watch: "Watch for the solicitation", watch_gate_plan: "Watch, and open the gate before it lands",
+};
+export const actionLine = (a: string) => ACTION_LINE[a] ?? "Take a look";
+const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+
+const BTN = "display:inline-block;padding:7px 14px;border-radius:6px;font-size:13px;text-decoration:none;margin-right:8px";
+function rowHtml(r: EmailRow, i: EmailInput, stretch: boolean): string {
+  const url = safeUrl(r.url);
+  const buyer = [r.agency, r.contactName ? `Contact: ${r.contactName}${r.contactEmail ? ` (${r.contactEmail})` : ""}` : null].filter(Boolean).join(". ");
+  const why = r.rationale ? esc(r.rationale.replace(/\s*\(quotes not found word for word\)$/, "")) : "";
+  const quote = r.clientQuote ? `<br/><span style="color:#555">From your profile: &ldquo;${esc(r.clientQuote)}&rdquo;</span>` : "";
+  const flags = [
+    ...r.checks.slice(0, 3).map(c => `Check: ${esc(c)}`),
+    r.statedValue ? `Stated value about ${money(r.statedValue)}` : null,
+    r.scoutNote ? esc(r.scoutNote) : null,
+  ].filter(Boolean).map(f => `<div style="color:#7a5b00;font-size:12px;margin-top:3px">${f}</div>`).join("");
+  return `<tr><td style="padding:12px 0;border-top:1px solid #e6e6e6">
+    <div style="font-size:15px;font-weight:600">${url ? `<a href="${esc(url)}" style="color:#1f4d2e">${esc(r.title)}</a>` : esc(r.title)}${stretch ? ` <span style="font-size:11px;color:#777;font-weight:400">(stretch)</span>` : ""}</div>
+    <div style="font-size:13px;color:#333;margin-top:2px">${esc(buyer)}</div>
+    <div style="font-size:13px;margin-top:2px"><b>${esc(dueLine(r, i.today))}</b>${r.solicitation ? ` · ${esc(r.solicitation)}` : ""}${r.fit ? ` · Fit ${esc(r.fit)}` : ""}</div>
+    ${why ? `<div style="font-size:13px;margin-top:6px">${why}${quote}</div>` : ""}
+    ${flags}
+    <div style="margin-top:9px">
+      <a href="${esc(i.link(r.noticeId, "worth_a_look"))}" style="${BTN};background:#1f4d2e;color:#fff">Worth a look</a>
+      <a href="${esc(i.link(r.noticeId, "not_for_us"))}" style="${BTN};background:#f1f1f1;color:#333">Not for us</a>
+    </div>
+  </td></tr>`;
+}
+const section = (title: string, sub: string, body: string) => body ? `
+  <h2 style="font-size:17px;margin:26px 0 2px">${title}</h2><p style="margin:0 0 4px;color:#666;font-size:13px">${sub}</p>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${body}</table>` : "";
+
+export function renderEmail(i: EmailInput, p: EmailPlan): RenderedEmail {
+  const date = longDate(i.today);
+  const counts = { best: p.best.length, wide: p.wide.length, due: p.due.length, early: p.early.length };
+  const subject = `RFPs for ${i.client}, ${date}: ${counts.best} best fit${counts.best === 1 ? "" : "s"}, ${counts.wide} on the wide net`;
+  const top = p.top.map(r => `<li style="margin-bottom:6px"><b>${esc(r.agency ?? r.title)}</b>: ${esc(actionLine(r.action))}. ${esc(dueLine(r, i.today))}.<br/><span style="color:#555;font-size:13px">${esc(r.title)}</span></li>`).join("");
+  const early = p.early.map(w => `<tr><td style="padding:8px 0;border-top:1px solid #e6e6e6;font-size:13px"><b>${esc(w.org)}</b>${w.item ? `: ${esc(w.item)}` : ""}<br/>Window expected around ${esc(w.opens)}${safeUrl(w.monitorUrl) ? ` · <a href="${esc(safeUrl(w.monitorUrl)!)}" style="color:#1f4d2e">where it will post</a>` : ""}</td></tr>`).join("");
+  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#fafaf7">
+<div style="max-width:640px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;color:#1d1d1d">
+  <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
+  <h1 style="font-size:21px;margin:6px 0 4px">Government RFPs for ${esc(i.client)}</h1>
+  <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Each title links to the issuing agency&rsquo;s own notice. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: the scan learns from every tap.</p>
+  ${top ? `<h2 style="font-size:17px;margin:22px 0 6px">Top actions</h2><ol style="padding-left:20px;margin:0;font-size:14px">${top}</ol>` : ""}
+  ${section("Best fits", "Pass every rule we can check and fit what you sell.", p.best.map(r => rowHtml(r, i, false)).join(""))}
+  ${section("Wide net", "Stretches you asked to see: partial fits, smaller or unstated budgets, or a gate to check.", p.wide.map(r => rowHtml(r, i, true)).join(""))}
+  ${section("Due within 14 days", "Already sent to you, still open.", p.due.map(r => rowHtml(r, i, false)).join(""))}
+  ${section("Early warning", "Contracts likely to come up for bid in the next 60 days, from seven months of watching.", early)}
+  <p style="margin-top:28px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
+</div></body></html>`;
+  const textRow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}\n  ${dueLine(r, i.today)}${r.url ? `\n  ${r.url}` : ""}${r.rationale ? `\n  ${r.rationale}` : ""}\n  Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  Not for us: ${i.link(r.noticeId, "not_for_us")}`;
+  const text = [
+    `Government RFPs for ${i.client}, ${date}`,
+    p.top.length ? `TOP ACTIONS\n${p.top.map((r, k) => `${k + 1}. ${r.agency ?? r.title}: ${actionLine(r.action)}. ${dueLine(r, i.today)}.`).join("\n")}` : "",
+    p.best.length ? `BEST FITS\n${p.best.map(textRow).join("\n")}` : "",
+    p.wide.length ? `WIDE NET (stretches)\n${p.wide.map(textRow).join("\n")}` : "",
+    p.due.length ? `DUE WITHIN 14 DAYS\n${p.due.map(textRow).join("\n")}` : "",
+    p.early.length ? `EARLY WARNING\n${p.early.map(w => `- ${w.org}${w.item ? `: ${w.item}` : ""}, around ${w.opens}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+  const noticeIds = [...new Set([...p.best, ...p.wide, ...p.due].map(r => r.noticeId))];
+  return { subject, html, text, noticeIds, counts };
+}
+
+/**
+ * The link a client can open without signing in. SAM's extract gives the
+ * workspace address (/workspace/contract/opp/<id>/view), which asks for a
+ * login; the public page is /opp/<id>/view.
+ */
+export function publicNoticeUrl(u: string | null): string | null {
+  const s = safeUrl(u);
+  if (!s) return null;
+  return s.replace(/^https:\/\/sam\.gov\/workspace\/contract\/opp\//, "https://sam.gov/opp/");
+}

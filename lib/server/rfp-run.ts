@@ -11,14 +11,16 @@ import { generationConfigured } from "./llm";
 import { rfpEngineOn, getGovReadiness } from "./gov-readiness";
 import { cleanRfpProfile, profileProblem, type RfpProfile } from "@/lib/rfp-profile";
 import { netOf } from "@/lib/rfp-screen-rules";
+import { cleanDelivery, type RfpDelivery } from "@/lib/rfp-delivery";
 import {
   screenRfp, verdict, BUCKET_OF, LIFT, RUBRIC_VERSION,
   type Action, type Bucket, type Fit, type RfpNoticeInput, type Tier,
 } from "@/lib/rfp-rubric";
 
-/** Most notices pulled per run. The rules see all of them. */
+/** Most notices pulled per run. The rules see all of them. Daily clients (patch B) pull more: the wide net. */
 export const MAX_CANDIDATES = 80;
-/** Most model fit calls per run: the editorial cap (a screen, not a librarian). */
+export const MAX_CANDIDATES_DAILY = 200;
+/** Most model fit calls per run by default: the editorial cap (a screen, not a librarian). Patch B: each client's fit_cap overrides it (5 to 60). */
 export const MAX_FIT_CALLS = 15;
 
 interface Candidate {
@@ -38,15 +40,19 @@ export interface RfpRunResult {
   counts: Partial<Record<Bucket, number>>; newCount: number; swept: number;
 }
 
-export async function getRfpProfile(tenantId: string): Promise<{ available: boolean; expanded: boolean; profile: RfpProfile; updatedAt: string | null }> {
+export async function getRfpProfile(tenantId: string): Promise<{ available: boolean; expanded: boolean; profile: RfpProfile; updatedAt: string | null;
+  /** Patch B (0106): how results reach the client; null before the migration. */
+  delivery: RfpDelivery | null }> {
   // "*": reads the patch A columns once 0104 is in, and still works before it.
   const { data, error } = await db.from("rfp_profile").select("*").eq("tenant_id", tenantId).maybeSingle();
-  if (error) return { available: false, expanded: false, profile: cleanRfpProfile({}), updatedAt: null };
+  if (error) return { available: false, expanded: false, profile: cleanRfpProfile({}), updatedAt: null, delivery: null };
   const r = data as (Record<string, unknown> & { updated_at?: string }) | null;
   // Whether 0104 is applied: the columns are there on a saved row; for an unsaved one, ask.
   let expanded = !!r && "deal_breakers" in r;
   if (!r) expanded = !(await db.from("rfp_profile").select("deal_breakers").limit(1)).error;  // tenant-safe: a column probe, reads no row's content
-  return { available: true, expanded, profile: cleanRfpProfile(r ?? {}), updatedAt: r?.updated_at ?? null };
+  let hasDelivery = !!r && "scan_cadence" in r;
+  if (!r) hasDelivery = !(await db.from("rfp_profile").select("scan_cadence").limit(1)).error;  // tenant-safe: a column probe, reads no row's content
+  return { available: true, expanded, profile: cleanRfpProfile(r ?? {}), updatedAt: r?.updated_at ?? null, delivery: hasDelivery ? cleanDelivery(r ?? {}) : null };
 }
 
 /** Normalised title, for matching a notice against the history seen before the portal. */
@@ -84,7 +90,9 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
 
   // 1. Candidate pull: SQL only.
   // tenant-safe: rfp_candidates reads the shared index; nothing tenant-specific in it.
-  const { data: cand, error: candErr } = await db.rpc("rfp_candidates", { p_naics: prof.profile.naics, p_keywords: prof.profile.keywords, p_limit: MAX_CANDIDATES });
+  const daily = prof.delivery?.cadence === "daily";
+  const fitCap = prof.delivery?.fitCap ?? MAX_FIT_CALLS;
+  const { data: cand, error: candErr } = await db.rpc("rfp_candidates", { p_naics: prof.profile.naics, p_keywords: prof.profile.keywords, p_limit: daily ? MAX_CANDIDATES_DAILY : MAX_CANDIDATES });
   if (candErr) {
     errors.push(`Candidate pull failed: ${candErr.message}`);
     await finish("failed", { ...empty });
@@ -128,7 +136,7 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
     return p && p.fit && p.notice_hash === x.c.content_hash && p.rubric_version === RUBRIC_VERSION ? p : null;
   };
   const toCall = needFit.filter(x => !reuse(x));
-  const calling = generationConfigured() ? toCall.slice(0, MAX_FIT_CALLS) : [];
+  const calling = generationConfigured() ? toCall.slice(0, fitCap) : [];
   const deferredIds = new Set(toCall.slice(calling.length).map(x => x.c.id));
   if (!generationConfigured() && toCall.length) errors.push("The AI provider is not configured; notices that need a fit judgment were left for the next run.");
 
@@ -223,7 +231,7 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
   const result = { candidates: candidates.length, screenedOut, scored, reused, deferred: deferredIds.size, counts, newCount: newIds.length, swept };
   await finish(errors.length ? "partial" : "ok", result, {
     new_ids: newIds, new_titles: newTitles,
-    query_log: { naics: prof.profile.naics, keywords: prof.profile.keywords, fit_calls: calling.length, reused, deferred: deferredIds.size },
+    query_log: { naics: prof.profile.naics, keywords: prof.profile.keywords, fit_calls: calling.length, fit_cap: fitCap, daily, reused, deferred: deferredIds.size },
   });
   return { ok: true, runId, ...result };
 }

@@ -1,0 +1,28 @@
+import "server-only";
+// Worth a look / Not for us, recorded (patch B). The link is signed
+// (lib/rfp-token.ts); this checks it and writes the click.
+import { db } from "./db";
+import type { Reason, TokenBody } from "@/lib/rfp-token";
+
+/** The signing key: its own secret when set, else the job-chain secret (never the service key alone). */
+export function feedbackSecret(): string {
+  const k = process.env.RFP_FEEDBACK_SECRET || process.env.JOB_CHAIN_SECRET;
+  if (k) return k;
+  const fb = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!fb) throw new Error("No signing secret is configured.");
+  console.error("[rfp-feedback] RFP_FEEDBACK_SECRET and JOB_CHAIN_SECRET are unset; signing with a derived fallback. Set one.");
+  return `rfp-feedback:${fb}`;
+}
+
+/** Record one click. A later click on the same notice replaces the client's current verdict; every click is kept. */
+export async function recordFeedback(b: TokenBody, reason: Reason | null): Promise<{ ok: boolean; title: string | null }> {
+  // Only a notice this client's scan actually produced.
+  const { data: row } = await db.from("rfp_eligible").select("notice_id, rfp_notice(title)").eq("tenant_id", b.tenantId).eq("notice_id", b.noticeId).maybeSingle();
+  if (!row) return { ok: false, title: null };
+  const title = (row as unknown as { rfp_notice: { title: string } | null }).rfp_notice?.title ?? null;
+  const { error } = await db.from("rfp_feedback").insert({ tenant_id: b.tenantId, notice_id: b.noticeId, verdict: b.verdict, reason: b.verdict === "not_for_us" ? reason : null, via: "email", email_id: b.emailId });
+  if (error) return { ok: false, title };
+  await db.from("rfp_eligible").update({ client_triage: b.verdict }).eq("tenant_id", b.tenantId).eq("notice_id", b.noticeId);
+  await db.from("audit_log").insert({ actor_user_id: null, tenant_id: b.tenantId, action: "rfp_feedback", detail: `${b.verdict}${reason ? ` (${reason})` : ""} ${b.noticeId}` });
+  return { ok: true, title };
+}

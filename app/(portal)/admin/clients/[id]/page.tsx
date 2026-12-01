@@ -18,6 +18,7 @@ import RfpEngineCard from "@/components/RfpEngineCard";
 import RfpScanCard, { type LastRun } from "@/components/RfpScanCard";
 import { getRfpProfile } from "@/lib/server/rfp-run";
 import ScoutImportCard from "@/components/ScoutImportCard";
+import RfpEmailCard, { type SentEdition, type FeedbackTally } from "@/components/RfpEmailCard";
 import { scoutImportStatus } from "@/lib/server/scout-import";
 import { rfpEngineOn, getGovReadiness } from "@/lib/server/gov-readiness";
 import { gateLines } from "@/lib/gov-readiness";
@@ -59,6 +60,15 @@ export default async function ClientActivityPage({ params, searchParams }: {
   // The RFP scan (patch 58): the profile it reads and its last run, when the engine is on.
   const rfpProfile = rfpOn ? await getRfpProfile(id).catch(() => null) : null;
   const scoutStatus = rfpOn ? await scoutImportStatus(id).catch(() => null) : null;
+  // Patch B: the client email's editions and taps (both empty before 0106).
+  const { data: editionRows } = rfpOn
+    ? await db.from("rfp_email").select("sent_at, kind, status, subject, recipients, counts").eq("tenant_id", id).order("sent_at", { ascending: false }).limit(8)
+    : { data: null };
+  const { data: fbRows } = rfpOn ? await db.from("rfp_feedback").select("verdict, reason").eq("tenant_id", id).limit(2000) : { data: null };
+  const tally: FeedbackTally = { worth: 0, notForUs: 0, reasons: {} };
+  for (const f of (fbRows ?? []) as { verdict: string; reason: string | null }[]) {
+    if (f.verdict === "worth_a_look") tally.worth++; else { tally.notForUs++; if (f.reason) tally.reasons[f.reason] = (tally.reasons[f.reason] ?? 0) + 1; }
+  }
   const { data: lastRfpRun } = rfpOn
     ? await db.from("rfp_run").select("started_at, status, trigger, candidates, scored, counts, new_ids").eq("tenant_id", id).order("started_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
@@ -75,6 +85,7 @@ export default async function ClientActivityPage({ params, searchParams }: {
       <WelcomeCard tenantId={id} note={w?.welcome_note ?? ""} videoUrl={w?.welcome_video_url ?? ""} setupDone={setup?.status === "complete"} />
       {!brain && <RfpEngineCard tenantId={id} orgName={orgName} on={rfpOn} available={gov.available} interest={gov.interest} gates={gateLines(gov.answers)} />}
       {!brain && rfpOn && rfpProfile && <RfpScanCard tenantId={id} profile={rfpProfile.profile} available={rfpProfile.available} expanded={rfpProfile.expanded} lastRun={lastRun} />}
+      {!brain && rfpOn && rfpProfile && <RfpEmailCard tenantId={id} delivery={rfpProfile.delivery} editions={(editionRows ?? []) as SentEdition[]} tally={tally} />}
       {!brain && rfpOn && <ScoutImportCard tenantId={id} status={scoutStatus} />}
       <AdminChatFeedback items={feedback} />
       <ClientActivityView data={data} voice={voice} reader={reader} />

@@ -1,0 +1,130 @@
+import "server-only";
+// The client's RFP email: gather, plan, render, send, record (patch B of the
+// Underdogs sprint, 1 Dec 2026). What goes in and how it reads is pure
+// (lib/rfp-email.ts); who it goes to is pure (lib/rfp-delivery.ts). Sent with
+// Resend from the same address as the team digest.
+import { db } from "./db";
+import { APP_URL } from "./digest";
+import { feedbackSecret } from "./rfp-feedback";
+import { getRfpProfile } from "./rfp-run";
+import { recipientsFor } from "@/lib/rfp-delivery";
+import { planEmail, renderEmail, isEmpty, publicNoticeUrl, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
+import { signFeedback } from "@/lib/rfp-token";
+
+const RESEND_KEY = process.env.RESEND_API_KEY;
+/** Only notices whose source allows showing them to a client (0093). */
+const SHOWABLE = new Set(["public_data", "public_record"]);
+
+export interface SendResult { ok: boolean; status: "sent" | "empty" | "skipped" | "failed"; message: string; emailId?: string; counts?: Record<string, number> }
+
+interface Joined {
+  notice_id: string; action: string; fit: string | null; net: "best" | "wide" | null; region: string | null; rationale: string | null;
+  evidence: { from: string; text: string }[] | null; gate_checks: { gate: string; reason: string }[] | null;
+  first_seen_at: string; stated_value: number | null; client_triage: string | null;
+  rfp_notice: { title: string; agency: string | null; due_at: string | null; due_date_only: boolean | null; description_url: string | null;
+    solicitation_number: string | null; raw: Record<string, unknown> | null; rfp_source: { license_class: string } | null } | null;
+}
+
+async function gatherRows(tenantId: string): Promise<EmailRow[]> {
+  const { data, error } = await db.from("rfp_eligible")
+    .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, rfp_source(license_class))")
+    .eq("tenant_id", tenantId).not("net", "is", null).limit(500);
+  if (error) throw new Error(`Results could not be read: ${error.message}`);
+  const out: EmailRow[] = [];
+  for (const r of (data ?? []) as unknown as Joined[]) {
+    const n = r.rfp_notice;
+    if (!n || !SHOWABLE.has(n.rfp_source?.license_class ?? "")) continue;
+    const raw = n.raw ?? {};
+    const str = (k: string) => typeof raw[k] === "string" && (raw[k] as string).trim() ? (raw[k] as string).trim().slice(0, 120) : null;
+    const checks = (r.gate_checks ?? []);
+    out.push({
+      noticeId: r.notice_id, title: n.title, agency: n.agency, dueAt: n.due_at, dueDateOnly: !!n.due_date_only,
+      url: publicNoticeUrl(n.description_url), solicitation: n.solicitation_number,
+      contactName: str("PrimaryContactFullname"), contactEmail: str("PrimaryContactEmail"),
+      region: r.region, net: r.net, action: r.action, fit: r.fit, rationale: r.rationale,
+      clientQuote: (r.evidence ?? []).find(e => e.from === "client")?.text ?? null,
+      checks: checks.filter(c => c.gate !== "note").map(c => c.reason),
+      scoutNote: checks.find(c => c.gate === "note" && c.reason.startsWith("Seen by the RFP Scout"))?.reason ?? null,
+      firstSeenAt: r.first_seen_at, statedValue: r.stated_value === null ? null : Number(r.stated_value), clientTriage: r.client_triage,
+    });
+  }
+  return out;
+}
+
+async function gatherWatches(tenantId: string): Promise<EmailWatch[]> {
+  const { data } = await db.from("rfp_watch").select("org, item, next_window, monitor_url").eq("tenant_id", tenantId).eq("kind", "cycle").limit(300);
+  return ((data ?? []) as { org: string; item: string | null; next_window: string | null; monitor_url: string | null }[])
+    .map(w => ({ org: w.org, item: w.item, nextWindow: w.next_window, monitorUrl: w.monitor_url }));
+}
+
+/**
+ * One edition for one client. `preview` is the address of the For Granted
+ * person asking: it goes only to them, ignores the pause and the review gate,
+ * and does not move "new since the last edition" forward.
+ */
+export async function sendRfpEmail(tenantId: string, opts: { preview?: string | null; userId?: string | null; now?: Date } = {}): Promise<SendResult> {
+  const now = opts.now ?? new Date();
+  const prof = await getRfpProfile(tenantId);
+  if (!prof.delivery) return { ok: false, status: "failed", message: "The email settings are missing. Has migration 0106 been applied?" };
+  const who = recipientsFor(prof.delivery, opts.preview ?? null);
+  if ("skip" in who) return { ok: true, status: "skipped", message: who.skip };
+  // tenant-safe: one tenant row by id.
+  const { data: t } = await db.from("tenant").select("name").eq("id", tenantId).maybeSingle();
+  const client = (t as { name: string } | null)?.name ?? "your organization";
+  // "New" is new since the last edition the client (or the review gate) actually received.
+  const { data: last } = await db.from("rfp_email").select("sent_at").eq("tenant_id", tenantId).in("kind", ["client", "internal"]).eq("status", "sent")
+    .order("sent_at", { ascending: false }).limit(1).maybeSingle();
+  const lastSentAt = (last as { sent_at: string } | null)?.sent_at ?? null;
+
+  // The edition's id is made first so every link can name it.
+  const edition = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const { data: rec, error: recErr } = await db.from("rfp_email").insert({
+    tenant_id: tenantId, edition, kind: who.kind, recipients: [...who.to, ...who.cc], subject: "(being assembled)", status: "failed", sent_by: opts.userId ?? null,
+  }).select("id").single();
+  if (recErr || !rec) return { ok: false, status: "failed", message: "The edition could not be recorded. Has migration 0106 been applied?" };
+  const emailId = (rec as { id: string }).id;
+  const finish = (patch: Record<string, unknown>) => db.from("rfp_email").update(patch).eq("tenant_id", tenantId).eq("id", emailId);
+
+  let rows: EmailRow[];
+  try { rows = await gatherRows(tenantId); } catch (e) {
+    await finish({ error: String(e).slice(0, 500) });
+    return { ok: false, status: "failed", message: "The results could not be read." };
+  }
+  const secret = feedbackSecret();
+  const input = {
+    client, today: now, lastSentAt, rows, watches: await gatherWatches(tenantId), portalUrl: APP_URL,
+    link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") =>
+      `${APP_URL}/api/rfp/feedback?t=${encodeURIComponent(signFeedback(secret, { tenantId, noticeId, verdict, emailId: who.kind === "preview" ? null : emailId }, now))}`,
+  };
+  const plan = planEmail(input);
+  if (isEmpty(plan)) {
+    await finish({ subject: "(nothing new)", status: "empty" });
+    return { ok: true, status: "empty", message: "Nothing new to send: no new results, nothing due within 14 days, no windows opening soon.", emailId };
+  }
+  const r = renderEmail(input, plan);
+  const subject = who.kind === "client" ? r.subject : `[${who.kind === "preview" ? "Preview" : "Review before the client sees it"}] ${r.subject}`;
+  if (!RESEND_KEY) {
+    await finish({ subject, counts: r.counts, notice_ids: r.noticeIds, error: "RESEND_API_KEY is not set" });
+    return { ok: false, status: "failed", message: "Email is not configured (RESEND_API_KEY)." };
+  }
+  let sent = false, err: string | null = null;
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from: "For Granted <noreply@forgranted.com>", reply_to: "info@forgranted.com", to: who.to, cc: who.cc.length ? who.cc : undefined, subject, html: r.html, text: r.text }),
+    });
+    sent = res.ok;
+    if (!res.ok) err = `Resend ${res.status}: ${(await res.text()).slice(0, 300)}`;
+  } catch (e) { err = String(e).slice(0, 300); }
+  await finish({ subject, counts: r.counts, notice_ids: r.noticeIds, status: sent ? "sent" : "failed", error: err });
+  // The review gate counts down only on a real internal edition.
+  if (sent && who.kind === "internal") {
+    await db.from("rfp_profile").update({ email_internal_left: Math.max(0, prof.delivery.internalLeft - 1) }).eq("tenant_id", tenantId);
+  }
+  await db.from("audit_log").insert({ actor_user_id: opts.userId ?? null, tenant_id: tenantId, action: "rfp_email",
+    detail: `${who.kind} ${sent ? "sent" : "failed"} to ${who.to.length + who.cc.length}; best ${r.counts.best}, wide ${r.counts.wide}, due ${r.counts.due}, early ${r.counts.early}` });
+  return sent
+    ? { ok: true, status: "sent", message: `Sent (${who.kind}): ${r.counts.best} best fits, ${r.counts.wide} wide net, ${r.counts.due} due soon, ${r.counts.early} early warnings.`, emailId, counts: r.counts }
+    : { ok: false, status: "failed", message: `The email did not send. ${err ?? ""}`.trim(), emailId };
+}
