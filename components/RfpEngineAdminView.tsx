@@ -12,19 +12,19 @@ const hoursAgo = (iso: string) => (Date.now() - Date.parse(iso)) / 3_600_000;
 
 export default function RfpEngineAdminView({ status }: { status: RfpAdminStatus }) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<null | "bkl" | "marketing">(null);
   const [err, setErr] = useState<string | null>(null);
   const [result, setResult] = useState<GoldenRunResult | null>(null);
 
-  const run = async () => {
-    setBusy(true); setErr(null); setResult(null);
+  const run = async (set: "bkl" | "marketing") => {
+    setBusy(set); setErr(null); setResult(null);
     try {
-      const res = await fetch("/api/admin/rfp-golden", { method: "POST" });
+      const res = await fetch(`/api/admin/rfp-golden?set=${set}`, { method: "POST" });
       const r = (await res.json()) as GoldenRunResult;
       if (!r.ok) setErr(r.error ?? "The run did not finish.");
       else { setResult(r); router.refresh(); }
     } catch { setErr("The run did not finish. Reload and try again."); }
-    setBusy(false);
+    setBusy(null);
   };
 
   if (!status.available) {
@@ -61,12 +61,16 @@ export default function RfpEngineAdminView({ status }: { status: RfpAdminStatus 
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <h3 style={{ margin: 0 }}>Golden set</h3>
           <div style={{ flex: 1 }} />
-          <button type="button" className="sb-btn sb-secondary" onClick={run} disabled={busy || !status.goldenProfileLoaded}
+          <button type="button" className="sb-btn sb-secondary" onClick={() => void run("bkl")} disabled={!!busy || !status.goldenProfileLoaded}
             title={!status.goldenProfileLoaded ? "Load the golden set's client profile first." : "About 15 model calls, a few cents."}>
-            {busy ? "Running… (up to a minute)" : "Run the golden set"}
+            {busy === "bkl" ? "Running… (up to a minute)" : "Run the BKL set"}
+          </button>
+          <button type="button" className="sb-btn sb-secondary" onClick={() => void run("marketing")} disabled={!!busy || !status.marketingProfileLoaded || !status.marketingRows}
+            title={!status.marketingProfileLoaded ? "Load the marketing set's profile first (rfp_golden_profile id 'marketing')." : !status.marketingRows ? "Import the RFP Scout's history on the client's admin page first." : `About ${status.marketingRows} model calls, under a dollar.`}>
+            {busy === "marketing" ? "Running… (a few minutes)" : `Run the marketing set${status.marketingRows ? ` (${status.marketingRows})` : ""}`}
           </button>
         </div>
-        <p className="wc-sub">The 20 Big Kitty Labs opportunities with settled verdicts. No rubric or prompt change ships unless a run agrees on at least {pct(GOLDEN_BAR)} of rows. Rows the rules decide need no model call.</p>
+        <p className="wc-sub">Two sets, one bar. <b>BKL</b>: the 20 Big Kitty Labs opportunities with settled verdicts (software). <b>Marketing</b>: the RFP Scout&rsquo;s scored solicitations with source links, plus the OhioMHAS FY25 creative RFP, each held to the verdict the Scout&rsquo;s score implies (creative agency). No rubric or prompt change ships unless both agree on at least {pct(GOLDEN_BAR)} of rows. Rows the rules decide need no model call.</p>
         {!status.goldenProfileLoaded && <p className="cl-error">The golden set&rsquo;s client profile is not loaded, so the set cannot run yet.</p>}
         {err && <p className="cl-error" role="alert">{err}</p>}
 
@@ -74,7 +78,7 @@ export default function RfpEngineAdminView({ status }: { status: RfpAdminStatus 
           <>
             <p className="wc-sub" role="status" style={{ marginTop: 10 }}>
               <b>{result.passed ? "Passed" : "Below the bar"}: {result.agreed} of {result.total} rows agree ({pct(result.agreement)}).</b>{" "}
-              On the original 8-row comparison set: {result.comparableAgreed} of {result.comparable} ({pct(result.comparableAgreement)}).
+              On the rows with more than a title (the comparison set): {result.comparableAgreed} of {result.comparable} ({pct(result.comparableAgreement)}).
               {!result.recorded && " The run could not be recorded."}
             </p>
             <ul className="gov-gates">
@@ -107,7 +111,7 @@ export default function RfpEngineAdminView({ status }: { status: RfpAdminStatus 
               {status.goldenRuns.map(g => (
                 <li key={g.run_at}>
                   <span className={`gov-dot ${g.passed ? "answered" : "tbc"}`} aria-hidden />
-                  <span className="gov-gate-name">{when(g.run_at)}</span>
+                  <span className="gov-gate-name">{when(g.run_at)} · {g.set_key === "marketing" ? "Marketing" : "BKL"}{g.rubric_version ? ` · v${g.rubric_version}` : ""}</span>
                   <span className="gov-gate-state">{g.passed ? "Passed" : "Below bar"}</span>
                   <span className="gov-gate-line">{g.agreed} of {g.comparable} ({pct(g.agreement)}), {g.model}</span>
                 </li>

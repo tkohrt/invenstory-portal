@@ -10,6 +10,7 @@ import { withAiUsage } from "./ai-usage";
 import { generationConfigured } from "./llm";
 import { rfpEngineOn, getGovReadiness } from "./gov-readiness";
 import { cleanRfpProfile, profileProblem, type RfpProfile } from "@/lib/rfp-profile";
+import { netOf } from "@/lib/rfp-screen-rules";
 import {
   screenRfp, verdict, BUCKET_OF, LIFT, RUBRIC_VERSION,
   type Action, type Bucket, type Fit, type RfpNoticeInput, type Tier,
@@ -37,18 +38,26 @@ export interface RfpRunResult {
   counts: Partial<Record<Bucket, number>>; newCount: number; swept: number;
 }
 
-export async function getRfpProfile(tenantId: string): Promise<{ available: boolean; profile: RfpProfile; updatedAt: string | null }> {
-  const { data, error } = await db.from("rfp_profile").select("capabilities, naics, keywords, updated_at").eq("tenant_id", tenantId).maybeSingle();
-  if (error) return { available: false, profile: cleanRfpProfile({}), updatedAt: null };
-  const r = data as { capabilities: string; naics: string[]; keywords: string[]; updated_at: string } | null;
-  return { available: true, profile: cleanRfpProfile(r ?? {}), updatedAt: r?.updated_at ?? null };
+export async function getRfpProfile(tenantId: string): Promise<{ available: boolean; expanded: boolean; profile: RfpProfile; updatedAt: string | null }> {
+  // "*": reads the patch A columns once 0104 is in, and still works before it.
+  const { data, error } = await db.from("rfp_profile").select("*").eq("tenant_id", tenantId).maybeSingle();
+  if (error) return { available: false, expanded: false, profile: cleanRfpProfile({}), updatedAt: null };
+  const r = data as (Record<string, unknown> & { updated_at?: string }) | null;
+  // Whether 0104 is applied: the columns are there on a saved row; for an unsaved one, ask.
+  let expanded = !!r && "deal_breakers" in r;
+  if (!r) expanded = !(await db.from("rfp_profile").select("deal_breakers").limit(1)).error;  // tenant-safe: a column probe, reads no row's content
+  return { available: true, expanded, profile: cleanRfpProfile(r ?? {}), updatedAt: r?.updated_at ?? null };
 }
 
-function toInput(c: Candidate): RfpNoticeInput {
+/** Normalised title, for matching a notice against the history seen before the portal. */
+const titleKey = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+function toInput(c: Candidate, placeState: string | null = null): RfpNoticeInput {
   return {
     title: c.title, agency: c.agency, notice_type: c.notice_type, notice_type_raw: c.notice_type_raw,
     set_aside: c.set_aside, description: c.description, due_at: c.due_at, evidence_tier: c.evidence_tier,
     jurisdiction: c.source_kind === "federal_extract" || c.source_kind === "grants_gov" ? "federal" : "state_local",
+    place_state: placeState,
   };
 }
 
@@ -57,6 +66,7 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
   if (!(await rfpEngineOn(tenantId))) return { ok: false, error: "The RFP Engine is off for this client.", ...empty };
   const prof = await getRfpProfile(tenantId);
   if (!prof.available) return { ok: false, error: "The RFP profile table is missing. Has migration 0096 been applied?", ...empty };
+  if (!prof.expanded) return { ok: false, error: "The RFP Engine now reads the v1.2 profile. Apply migration 0104, then run again.", ...empty };
   const problem = profileProblem(prof.profile);
   if (problem) return { ok: false, error: problem, ...empty };
   const gov = await getGovReadiness(tenantId);
@@ -87,9 +97,27 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
     .eq("tenant_id", tenantId);
   const prior = new Map(((priorRows ?? []) as Prior[]).map(p => [p.notice_id, p]));
 
-  // 2. The rules, for every candidate.
+  // Patch A: where each notice's work is (rfp_candidates does not return it).
+  const places = new Map<string, string>();
+  for (let i = 0; i < candidates.length; i += 100) {
+    // tenant-safe: rfp_notice is the shared public index, not tenant data.
+    const { data: pl } = await db.from("rfp_notice").select("id, place_of_performance").in("id", candidates.slice(i, i + 100).map(c => c.id));
+    for (const p of (pl ?? []) as { id: string; place_of_performance: { state?: string } | null }[]) {
+      const st = p.place_of_performance?.state;
+      if (typeof st === "string" && /^[A-Za-z]{2}$/.test(st)) places.set(p.id, st.toUpperCase());
+    }
+  }
+  // Patch A: what the client saw before the portal (the RFP Scout's history), matched by title.
+  const seenBefore = new Map<string, { first_seen: string | null; score: number | null; status: string }>();
+  const { data: hist } = await db.from("rfp_history").select("title, first_seen, score, status").eq("tenant_id", tenantId);
+  for (const h of (hist ?? []) as { title: string; first_seen: string | null; score: number | null; status: string }[]) seenBefore.set(titleKey(h.title), h);
+
+  // 2. The rules, for every candidate, with the client's v1.2 profile.
   const now = new Date();
-  const screened = candidates.map(c => ({ c, input: toInput(c), s: screenRfp(toInput(c), gov.answers, now) }));
+  const screened = candidates.map(c => {
+    const input = toInput(c, places.get(c.id) ?? null);
+    return { c, input, s: screenRfp(input, gov.answers, now, prof.profile) };
+  });
   const needFit = screened.filter(x => x.s.action === null);
   const screenedOut = screened.filter(x => x.s.action === "skip_team" || x.s.action === "cannot_score").length;
 
@@ -127,6 +155,8 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
     let fitRow: { fit: Fit | null; rationale: string | null; evidence: unknown; deal_breaker: string | null; strategic_note: string | null; shapeable: boolean } =
       { fit: null, rationale: null, evidence: [], deal_breaker: null, strategic_note: null, shapeable: false };
     const notes = [...x.s.notes];
+    const before = seenBefore.get(titleKey(x.c.title));
+    if (before) notes.push(`Seen by the RFP Scout${before.first_seen ? ` on ${before.first_seen}` : ""} (score ${before.score ?? "none"}, ${before.status.replace(/_/g, " ")}).`);
     if (action === null) {
       const r = reuse(x);
       if (r) {
@@ -164,6 +194,9 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
       client_triage: p?.client_triage ?? null, admin_triage: p?.admin_triage ?? null,
       first_seen_at: p?.first_seen_at ?? now.toISOString(),
       verified_at: now.toISOString(),
+      // Patch A (0104): what the client email sorts on.
+      region: x.s.region, stated_value: x.s.statedValue,
+      net: netOf({ action, fit: fitRow.fit, gate_result: x.s.gateResult, stated_value: x.s.statedValue }, prof.profile),
     });
   }
 

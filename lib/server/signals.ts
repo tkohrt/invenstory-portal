@@ -29,6 +29,9 @@ const SOURCE_COLS = `${BASE_COLS}, trust`;
 // The scorecard's columns arrive with migration 0102 (patch 69).
 const SCORED_COLS = `${SOURCE_COLS}, trust_set_at, demoted_at, demoted_note`;
 const lacksScore = (e: { message: string } | null) => !!e && /trust_set_at|demoted_at|demoted_note/i.test(e.message);
+// `note` arrives with migration 0104 (patch A): why an imported source was kept.
+const NOTED_COLS = `${SCORED_COLS}, note`;
+const lacksNote = (e: { message: string } | null) => !!e && /(\.|")note\b/i.test(e.message);
 
 type Read<T> = { data: T | null; error: { message: string; code?: string } | null };
 /** True when a read failed only because migration 0100 has not been applied. */
@@ -40,13 +43,14 @@ const lacksTrust = (e: { message: string } | null) => !!e && /\btrust\b/i.test(e
  * and breaks no run.
  */
 async function withTrust<T>(read: (cols: string) => PromiseLike<Read<T>>): Promise<Read<T>> {
-  let r = await read(SCORED_COLS);
+  let r = await read(NOTED_COLS);
+  if (lacksNote(r.error)) r = await read(SCORED_COLS);
   if (lacksScore(r.error)) r = await read(SOURCE_COLS);
   return lacksTrust(r.error) ? read(BASE_COLS) : r;
 }
 
 export async function listSources(): Promise<SourceRow[]> {
-  const { data, error } = await withTrust<SourceRow[]>(cols => db.from("signal_source").select(cols).order("kind").order("label").limit(500) as unknown as PromiseLike<Read<SourceRow[]>>);
+  const { data, error } = await withTrust<SourceRow[]>(cols => db.from("signal_source").select(cols).order("kind").order("label").limit(1500) as unknown as PromiseLike<Read<SourceRow[]>>);
   // Thrown, not swallowed: an empty list must mean "nothing watched", never "migration 0098 missing".
   if (error) throw new Error(`signal_source could not be read: ${error.message}`);
   return data ?? [];

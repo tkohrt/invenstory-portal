@@ -9,7 +9,7 @@ import { addSourceAction, setSourceActiveAction, checkSourceNowAction, readHeldA
 import { matchSignalsNowAction } from "@/lib/server/curated-actions";
 import { TRUST_LABEL, TRUST_WHY, canBeFirstParty, scoreLine, type Scorecard } from "@/lib/trust";
 import {
-  KIND_LABEL, CATEGORY_LABEL, CATEGORIES, STATUS_LABEL, HEALTH_LABEL, sourceHealth, suggestedFollows, awaitingApproval,
+  KIND_LABEL, CATEGORY_LABEL, CATEGORIES, STATUS_LABEL, HEALTH_LABEL, sourceHealth, suggestedFollows, awaitingApproval, scoutCandidate,
   type SourceRow, type SignalRow, type SourceKind,
 } from "@/lib/signals";
 
@@ -20,7 +20,7 @@ const day = (iso: string | null) => iso ? new Date(iso).toLocaleDateString(undef
 const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return ""; } };
 const HEALTH_TAG: Record<string, string> = { ok: "ov-tag sg-ok", failing: "ov-tag sg-bad", quiet: "ov-tag sg-warn", new: "ov-tag", off: "ov-tag sg-off" };
 
-export default function AdminSignals({ sources, recent, held, inbox, ready, scores = {} }: {
+export default function AdminSignals({ sources: allSources, recent, held, inbox, ready, scores = {} }: {
   sources: SourceRow[]; recent: Recent[];
   /** Patch 69: each source's record of approved and rejected leads, by source id. */
   scores?: Record<string, Scorecard>;
@@ -57,6 +57,9 @@ export default function AdminSignals({ sources, recent, held, inbox, ready, scor
     return <section className="cu-card"><div className="cu-head"><h3>Sources</h3></div>
       <p className="cl-error">The signals tables are not in the database yet. Apply migration 0098, then reload.</p></section>;
   }
+  // Patch A: the RFP Scout's discovered sources wait in their own list until a person turns one on.
+  const candidates = allSources.filter(scoutCandidate);
+  const sources = allSources.filter(s => !scoutCandidate(s));
   const now = new Date();
   const health = sources.map(s => ({ s, h: sourceHealth(s, now) }));
   const attention = health.filter(x => x.h.state === "failing" || x.h.state === "quiet").length;
@@ -153,6 +156,42 @@ export default function AdminSignals({ sources, recent, held, inbox, ready, scor
           </table>
         )}
       </section>
+
+      {candidates.length > 0 && (
+        <section className="cu-card">
+          <div className="cu-head">
+            <h3>From the RFP Scout</h3>
+            <span className="cu-sub">
+              {candidates.length} places the Scout found worth watching between April and November 2026, waiting for approval. Each is off until turned on.
+              Best left off until patch C wires RFP pages into the RFP Engine: turned on today, a page is read like a funder&rsquo;s page and its changes go to the Ground Truth review queue. Aggregators stay leads either way: what they carry is traced to the issuing agency before anyone scores it.
+            </span>
+          </div>
+          {(["rfp", "aggregator"] as const).map(cat => {
+            const list = candidates.filter(c => c.category === cat);
+            if (!list.length) return null;
+            return (
+              <details key={cat} style={{ marginTop: 8 }}>
+                <summary><b>{cat === "rfp" ? "Issuers' own pages" : "Aggregators and trackers"}</b> ({list.length})</summary>
+                <table className="do-table sg-table">
+                  <thead><tr><th>Source</th><th>Why the Scout kept it</th><th></th></tr></thead>
+                  <tbody>
+                    {list.map(s => (
+                      <tr key={s.id}>
+                        <td><b>{s.label}</b><br />{web(s.address) && <a href={s.address} target="_blank" rel="noopener noreferrer" className="sg-addr">{s.address.replace(/^https?:\/\//, "").slice(0, 70)} ↗</a>}</td>
+                        <td className="sg-why">{(s.note ?? "").replace(/^From the RFP Scout\.\s*/, "") || "No note."}</td>
+                        <td className="sg-acts">
+                          <button type="button" className="sb-btn sb-secondary sb-sm" disabled={busy === `a${s.id}`}
+                            onClick={() => void run(`a${s.id}`, () => setSourceActiveAction(s.id, true), "Turned on. It moves to the list above.")}>Turn on</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </details>
+            );
+          })}
+        </section>
+      )}
 
       {suggested.length > 0 && (
         <section className="cu-card">

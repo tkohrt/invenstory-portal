@@ -57,6 +57,9 @@ const TENANT_SCOPED = new Set([
   "rfp_eligible", "rfp_run",
   // The client's RFP profile (0096).
   "rfp_profile",
+  // What the client saw before the portal, and what it watches (0104). The
+  // marketing golden set (rfp_golden_row) is For Granted's own, like BKL's.
+  "rfp_history", "rfp_watch",
 ]);
 // app_user is tenant-scoped but identity lookups legitimately key on auth_id.
 const IDENTITY_OK = new Set(["app_user"]);

@@ -17,6 +17,8 @@ import { isDemoTenant } from "@/lib/demo";
 import RfpEngineCard from "@/components/RfpEngineCard";
 import RfpScanCard, { type LastRun } from "@/components/RfpScanCard";
 import { getRfpProfile } from "@/lib/server/rfp-run";
+import ScoutImportCard from "@/components/ScoutImportCard";
+import { scoutImportStatus } from "@/lib/server/scout-import";
 import { rfpEngineOn, getGovReadiness } from "@/lib/server/gov-readiness";
 import { gateLines } from "@/lib/gov-readiness";
 import { tenantIsBrain } from "@/lib/server/brain";
@@ -56,6 +58,7 @@ export default async function ClientActivityPage({ params, searchParams }: {
   ]);
   // The RFP scan (patch 58): the profile it reads and its last run, when the engine is on.
   const rfpProfile = rfpOn ? await getRfpProfile(id).catch(() => null) : null;
+  const scoutStatus = rfpOn ? await scoutImportStatus(id).catch(() => null) : null;
   const { data: lastRfpRun } = rfpOn
     ? await db.from("rfp_run").select("started_at, status, trigger, candidates, scored, counts, new_ids").eq("tenant_id", id).order("started_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
@@ -71,7 +74,8 @@ export default async function ClientActivityPage({ params, searchParams }: {
       {setup && <AdminSetupPanel tenantId={id} state={setup} ownerName={setupOwner} />}
       <WelcomeCard tenantId={id} note={w?.welcome_note ?? ""} videoUrl={w?.welcome_video_url ?? ""} setupDone={setup?.status === "complete"} />
       {!brain && <RfpEngineCard tenantId={id} orgName={orgName} on={rfpOn} available={gov.available} interest={gov.interest} gates={gateLines(gov.answers)} />}
-      {!brain && rfpOn && rfpProfile && <RfpScanCard tenantId={id} profile={rfpProfile.profile} available={rfpProfile.available} lastRun={lastRun} />}
+      {!brain && rfpOn && rfpProfile && <RfpScanCard tenantId={id} profile={rfpProfile.profile} available={rfpProfile.available} expanded={rfpProfile.expanded} lastRun={lastRun} />}
+      {!brain && rfpOn && <ScoutImportCard tenantId={id} status={scoutStatus} />}
       <AdminChatFeedback items={feedback} />
       <ClientActivityView data={data} voice={voice} reader={reader} />
     </>

@@ -64,6 +64,8 @@ export const DEMO_WIPE_TABLES: readonly string[] = [
   "gov_readiness",
   // RFP Engine results (0095).
   "rfp_eligible", "rfp_run", "rfp_profile",
+  // The RFP Scout's history and watches (0104).
+  "rfp_history", "rfp_watch",
 ];
 
 /**

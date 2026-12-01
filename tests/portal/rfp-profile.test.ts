@@ -1,6 +1,6 @@
 // A client's RFP profile (patch 58).
 import { describe, it, expect } from "vitest";
-import { parseNaics, parseKeywords, cleanRfpProfile, profileProblem, CAPABILITIES_MAX } from "@/lib/rfp-profile";
+import { parseNaics, parseKeywords, cleanRfpProfile, profileProblem, CAPABILITIES_MAX, EMPTY_RFP_PROFILE, parseStates, parseDollars, parseRanked, cleanDealBreakers, profileColumns } from "@/lib/rfp-profile";
 
 describe("parseNaics", () => {
   it("pulls 2- to 6-digit codes out of any separator, once each", () => {
@@ -27,7 +27,7 @@ describe("parseKeywords", () => {
 
 describe("cleanRfpProfile and profileProblem", () => {
   it("cleans every field and survives junk", () => {
-    expect(cleanRfpProfile({ capabilities: 7, naics: { a: 1 }, keywords: null })).toEqual({ capabilities: "", naics: [], keywords: [] });
+    expect(cleanRfpProfile({ capabilities: 7, naics: { a: 1 }, keywords: null, sectors: 5, geo_primary: {}, deal_breakers: "x", budget_floor_best: "abc" })).toEqual(EMPTY_RFP_PROFILE);
     expect(cleanRfpProfile({ capabilities: "y".repeat(CAPABILITIES_MAX + 50) }).capabilities).toHaveLength(CAPABILITIES_MAX);
   });
   it("needs real capabilities and something to search on", () => {
@@ -35,5 +35,46 @@ describe("cleanRfpProfile and profileProblem", () => {
     const cap = "Custom software development; mobile and web applications; AI readiness assessments and proofs of concept.";
     expect(profileProblem(cleanRfpProfile({ capabilities: cap }))).toMatch(/NAICS code or keyword/);
     expect(profileProblem(cleanRfpProfile({ capabilities: cap, keywords: "artificial intelligence" }))).toBeNull();
+  });
+});
+
+describe("the patch A fields", () => {
+  it("reads states by code or name, in order, once", () => {
+    expect(parseStates("OH, indiana; KY / Ohio, Narnia")).toEqual(["OH", "IN", "KY"]);
+    expect(parseStates(["mi", "West Virginia"])).toEqual(["MI", "WV"]);
+  });
+  it("reads dollars in the forms people type", () => {
+    expect(parseDollars("$50,000")).toBe(50000);
+    expect(parseDollars("50K")).toBe(50000);
+    expect(parseDollars("1.5M")).toBe(1500000);
+    expect(parseDollars("")).toBeNull();
+    expect(parseDollars("-4")).toBeNull();
+    expect(parseDollars(0)).toBeNull();
+  });
+  it("keeps ranked sectors in order and strips list numbers", () => {
+    expect(parseRanked("1. Tourism\n2) Sports, venues\n\ntourism\nx")).toEqual(["Tourism", "Sports, venues"]);
+  });
+  it("cleans deal-breakers: known keys once, a mode, a threshold", () => {
+    expect(cleanDealBreakers([
+      { key: "mbe_set_aside", mode: "check", note: " until  confirmed " },
+      { key: "mbe_set_aside", mode: "fail" },
+      { key: "bonding", mode: "fail", threshold: "$500K" },
+      { key: "registered_vendor", mode: "fail" },
+      { key: "min_years", mode: "nonsense", threshold: "" },
+    ])).toEqual([
+      { key: "mbe_set_aside", mode: "check", threshold: null, note: "until confirmed" },
+      { key: "bonding", mode: "fail", threshold: 500000, note: "" },
+      { key: "min_years", mode: "check", threshold: null, note: "" },
+    ]);
+  });
+  it("round-trips through the table's column names", () => {
+    const p = cleanRfpProfile({
+      capabilities: "c", naics: "541810", keywords: "branding", sectors: "Tourism\nSports",
+      geoPrimary: "OH", geoSecondary: "IN, KY", nationalFrom: "2026-12-14T00:00:00Z", floorBest: "50000", floorWide: "",
+      negativeKeywords: "legal notice", dealBreakers: [{ key: "min_years", mode: "check" }], codesProvisional: true,
+    });
+    expect(p.nationalFrom).toBe("2026-12-14");
+    expect(p.floorWide).toBeNull();
+    expect(cleanRfpProfile(profileColumns(p))).toEqual(p);
   });
 });

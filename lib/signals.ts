@@ -10,7 +10,7 @@
 import type { Trust } from "@/lib/trust";
 export type SourceKind = "page" | "bluesky" | "email";
 export type SourceCategory = "funder" | "accelerator" | "rfp" | "aggregator";
-export type SourceOrigin = "manual" | "dossier" | "follows" | "inbox";
+export type SourceOrigin = "manual" | "dossier" | "follows" | "inbox" | "scout";
 export type SignalStatus = "new" | "reading" | "filed" | "nothing" | "skipped" | "held" | "failed";
 
 export const KIND_LABEL: Record<SourceKind, string> = { page: "Watched page", bluesky: "Bluesky account", email: "Newsletter sender" };
@@ -33,6 +33,13 @@ export interface SourceRow {
   trust_set_at?: string | null;
   demoted_at?: string | null;
   demoted_note?: string | null;
+  /** Patch A (0104): why the source was kept, for one imported from the RFP Scout. */
+  note?: string | null;
+}
+
+/** Patch A: a source the RFP Scout found, not yet turned on by a person. Kept off the main table. */
+export function scoutCandidate(s: Pick<SourceRow, "origin" | "active" | "last_checked_at">): boolean {
+  return s.origin === "scout" && !s.active && !s.last_checked_at;
 }
 
 export interface SignalRow {

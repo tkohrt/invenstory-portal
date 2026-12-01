@@ -12,6 +12,10 @@
 //
 //   1. terminal status   an award is tracked for recompete, verified or not
 //   2. evidence          T2/T3 alone is never scored: "cannot score"
+//   2a. scope (v1.2)     not this client's kind of buy (legal notices, ad-space
+//                        sales, sponsorship sales, the profile's own words): pass
+//   2b. region (v1.2)    outside the profile's states: pass; an ambiguous "OSU":
+//                        cannot score until the region is checked
 //   3. gates             a closed gate ends it: skip as prime, teaming only;
 //                        draft-stage with an openable gate: watch, with a plan
 //   4. stage             forecast, draft, presolicitation: watch
@@ -23,8 +27,12 @@ import {
   samStanding, setAsideStanding, TBC,
   type GovAnswers, type Standing,
 } from "./gov-readiness";
+import { scopeFilter, regionOf, dealBreakerHits, statedValue, type Region, type ScopeHit } from "./rfp-screen-rules";
+import type { RfpProfile } from "./rfp-profile";
 
-export const RUBRIC_VERSION = "1.1";
+// v1.2 (patch A, 1 Dec 2026): the RFP Scout's lessons as rules (scope, region,
+// state and local deal-breakers). Fit and the prompt are unchanged.
+export const RUBRIC_VERSION = "1.2";
 /** No rubric or prompt change ships unless the golden set holds this. */
 export const GOLDEN_BAR = 0.8;
 
@@ -45,6 +53,8 @@ export interface RfpNoticeInput {
   due_at?: string | null;
   evidence_tier: Tier;
   jurisdiction: Jurisdiction;
+  /** Two-letter place-of-performance state, when the source gives one (v1.2). */
+  place_state?: string | null;
 }
 
 // ------------------------------------------------------------------- stage
@@ -118,7 +128,7 @@ export function detectRequirements(n: RfpNoticeInput): Requirements {
 
 // -------------------------------------------------------------------- gates
 
-export type GateKind = "sam" | "clearance" | "cmmc" | "fedramp" | "gsa_schedule" | "set_aside" | "oem_only";
+export type GateKind = "sam" | "clearance" | "cmmc" | "fedramp" | "gsa_schedule" | "set_aside" | "oem_only" | "deal_breaker";
 export interface GateFinding { gate: GateKind; standing: Standing; reason: string; openable: boolean }
 export type GateResult = "open" | "closed" | "check";
 
@@ -249,17 +259,30 @@ export interface Screen {
   /** Fit may still be scored, marked provisional, for prioritising (amendment 8). */
   provisionalFitAllowed: boolean;
   notes: string[];
+  /** v1.2: where the work is against the client's states (null: no geography set). */
+  region: Region | null;
+  /** v1.2: the largest dollar value the notice states for the work, or null. */
+  statedValue: number | null;
+  /** v1.2: the scope rule that filtered it, if any. */
+  scope: ScopeHit | null;
 }
+
+/** What the screen may know about the client beyond its gates (v1.2). Absent: the v1.1 screen plus the built-in scope rules. */
+export type ScreenProfile = Pick<RfpProfile, "geoPrimary" | "geoSecondary" | "nationalFrom" | "negativeKeywords" | "dealBreakers">;
 
 /**
  * Steps 1 to 4. When `action` comes back null, the notice needs a fit judgment
  * and then `verdict()`. Grants are not this engine's: callers keep them out.
  */
-export function screenRfp(n: RfpNoticeInput, a: GovAnswers, today: Date = new Date()): Screen {
+export function screenRfp(n: RfpNoticeInput, a: GovAnswers, today: Date = new Date(), profile?: ScreenProfile | null): Screen {
   const stage = stageOf(n);
   const requirements = detectRequirements(n);
   const notes: string[] = [];
-  const base = { stage, requirements, liftClass: liftClassOf(n, stage), provisionalFitAllowed: false, notes };
+  const reg = profile ? regionOf(n, profile, today) : null;
+  const base = {
+    stage, requirements, liftClass: liftClassOf(n, stage), provisionalFitAllowed: false, notes,
+    region: reg?.region ?? null, statedValue: statedValue(`${n.title}\n${n.description ?? ""}`), scope: null as ScopeHit | null,
+  };
 
   // 1. Terminal status: nothing to pursue, so no verification needed.
   if (stage === "award") return { ...base, findings: [], gateResult: "open", action: "track_recompete" };
@@ -270,9 +293,34 @@ export function screenRfp(n: RfpNoticeInput, a: GovAnswers, today: Date = new Da
     return { ...base, findings: [], gateResult: "check", action: "cannot_score" };
   }
 
+  // 2a. Scope (v1.2): not this client's kind of buy. The built-in rules hold
+  // for every client; the profile adds its own words.
+  const scope = scopeFilter(n, profile?.negativeKeywords ?? []);
+  if (scope) {
+    notes.push(`Filtered: ${scope.reason}`);
+    return { ...base, scope, findings: [], gateResult: "open", action: "pass" };
+  }
+
+  // 2b. Region (v1.2): only when the profile sets states. A notice with no
+  // stated place stays in.
+  if (reg?.ambiguousOsu) {
+    notes.push(reg.why);
+    return { ...base, findings: [], gateResult: "check", action: "cannot_score" };
+  }
+  if (reg?.region === "outside") {
+    notes.push(`Out of range: ${reg.why}`);
+    return { ...base, findings: [], gateResult: "open", action: "pass" };
+  }
+
   // 3. Gates. An RFI or sources sought is market research: award-time gates
   // (a clearance for "potential future work") are noted, never closing.
   let findings = gateFindings(n, requirements, a, today);
+  // v1.2: the profile's state and local deal-breakers, read from the notice's
+  // text. "check" never closes; only a deal-breaker set to "fail" with a known
+  // shortfall does.
+  if (profile?.dealBreakers?.length) {
+    for (const h of dealBreakerHits(n, profile.dealBreakers)) findings.push({ gate: "deal_breaker", standing: h.standing, reason: h.reason, openable: false });
+  }
   if (stage === "rfi") {
     for (const f of findings) if (f.standing === "blocked") notes.push(`At award, not now: ${f.reason}`);
     findings = findings.map(f => f.standing === "blocked" ? { ...f, standing: "check" as Standing } : f);
