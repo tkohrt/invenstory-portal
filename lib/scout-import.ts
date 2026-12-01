@@ -19,6 +19,7 @@
 // link that were real solicitations, each with the verdict the Scout's score
 // implies under the rubric (see expectedFor).
 import { stageOf, type Action, type RfpNoticeInput } from "./rfp-rubric";
+import { statesNamed } from "./rfp-screen-rules";
 
 export interface HistoryRow {
   key: string; url: string | null; title: string; org: string | null;
@@ -115,9 +116,17 @@ export function expectedFor(score: number, rfi: boolean): { expected: Action; ac
   return { expected: "pass", accept: ["skip_team"] };
 }
 
+/**
+ * Patch A1: a low score the Scout gave for a rule patch A changed is not a fit
+ * judgment. Below the $50K floor (now the Wide net) and an MBE set-aside (now
+ * "check") are read from its notes.
+ */
+const CHANGED_RULE = /\b(below|under|sub-?)\s*(the\s*)?(\$?\s?50\s?k|\$?50,000|budget floor|floor)\b|budget floor|MBE set[- ]?aside/i;
+
 function goldenFrom(r: Record<string, unknown>, h: HistoryRow): GoldenCandidate | null {
   if (!h.url || h.score === null || h.score < 1 || h.score > 5) return null;
   if (NOT_GOLDEN.test(h.status)) return null;
+  if (h.score <= 2 && h.notes && CHANGED_RULE.test(h.notes)) return null;
   // The notice as an issuer would have published it: title, buyer and the
   // facts the Scout copied (scope, budget, type). Never the Scout's own notes,
   // which carry its verdict.
@@ -130,6 +139,9 @@ function goldenFrom(r: Record<string, unknown>, h: HistoryRow): GoldenCandidate 
   };
   const stage = stageOf(notice);
   if (stage !== "solicitation" && stage !== "rfi") return null;
+  // Out of geography by the Scout's knowledge, but nothing in the notice says
+  // where: the screen cannot know, so the row tests nothing fair.
+  if (/geograph/i.test(h.status) && !statesNamed(notice).length) return null;
   const e = expectedFor(h.score, stage === "rfi");
   return {
     row_key: h.key.slice(0, 200), label: `${h.org ? `${h.org}: ` : ""}${h.title}`.slice(0, 300), notice,

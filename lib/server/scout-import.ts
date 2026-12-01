@@ -63,12 +63,22 @@ export async function importScoutState(tenantId: string, userId: string, fileTex
     if (error) return { ok: false, error: `The discovered sources could not be saved (${error.message}). Has migration 0104 been applied?`, ...zero };
   }
 
-  // 4. The marketing golden set. Re-importing keeps a row's active flag.
+  // 4. The marketing golden set. A re-import is the set: rows it no longer
+  // derives are switched off (patch A1). Scout rows carry a "#" in their key;
+  // rows added by hand (the OhioMHAS RFP) do not, and are left alone.
   for (const c of chunks(parsed.golden, 100)) {
     // tenant-safe: rfp_golden_row is For Granted's regression set, not tenant data.
     const { error } = await db.from("rfp_golden_row").upsert(
-      c.map(g => ({ set_key: "marketing", ...g })), { onConflict: "set_key,row_key" });
+      c.map(g => ({ set_key: "marketing", ...g, active: true })), { onConflict: "set_key,row_key" });
     if (error) return { ok: false, error: `The golden rows could not be saved (${error.message}).`, ...zero };
+  }
+  const keep = new Set(parsed.golden.map(g => g.row_key));
+  // tenant-safe: rfp_golden_row is For Granted's regression set, not tenant data.
+  const { data: prior } = await db.from("rfp_golden_row").select("row_key").eq("set_key", "marketing").eq("active", true).like("row_key", "%#%");
+  const stale = ((prior ?? []) as { row_key: string }[]).map(r => r.row_key).filter(k => !keep.has(k));
+  for (const c of chunks(stale, 100)) {
+    // tenant-safe: rfp_golden_row is For Granted's regression set, not tenant data.
+    await db.from("rfp_golden_row").update({ active: false }).eq("set_key", "marketing").in("row_key", c);
   }
 
   await db.from("audit_log").insert({

@@ -12,6 +12,9 @@ const state = {
     { url: "https://example.gov/watch", title: "Annual marketing agency", org: "Example City", first_seen: "2026-05-01", deadline: "", status: "org_watch", relevance_score: 4 },
     { url: "https://example.gov/x", title: "Janitorial", org: "Example County", first_seen: "bad", deadline: "2026-06-01 (est.)", status: "rejected_no_fit", relevance_score: 1 },
     { url: "https://example.gov/y", title: "Booth design", org: "State Fair", first_seen: "2026-06-01", deadline: "2026-07-01", status: "closed_dealbreaker_mbe_setaside", relevance_score: 4 },
+    { url: "https://example.gov/z", title: "Tobacco campaign", org: "Example Health", first_seen: "2026-06-01", deadline: "2026-07-01", status: "closed", relevance_score: 1, notes: "Budget $15,000, BELOW $50K FLOOR." },
+    { url: "https://example.gov/w", title: "City destination branding RFI (likely Bremerton)", org: "Unnamed city", first_seen: "2026-06-01", deadline: "2026-07-01", status: "rejected_out_of_geography", relevance_score: 1 },
+    { url: "https://example.gov/v", title: "Destination marketing, City of Laredo, Texas", org: "Laredo CVB", first_seen: "2026-06-01", deadline: "2026-07-01", status: "rejected_out_of_geography", relevance_score: 1 },
     { title: "" }, "junk",
   ],
   cycle_watches: [
@@ -38,8 +41,8 @@ describe("parseScoutState", () => {
     expect(parseScoutState({ a: 1 })).toHaveProperty("error");
   });
   it("keeps every titled row, with unique keys, clean dates and scores", () => {
-    expect(r.history).toHaveLength(6);
-    expect(new Set(r.history.map(h => h.key)).size).toBe(6);
+    expect(r.history).toHaveLength(9);
+    expect(new Set(r.history.map(h => h.key)).size).toBe(9);
     expect(r.history[1]!.key).toMatch(/~2$/);
     const j = r.history.find(h => h.title === "Janitorial")!;
     expect(j.first_seen).toBeNull();
@@ -69,6 +72,10 @@ describe("parseScoutState", () => {
     expect(keys).toContain("Janitorial");
     expect(keys).not.toContain("Annual marketing agency");
     expect(keys).not.toContain("Booth design");
+    // Patch A1: a low score that hung on a rule patch A changed tests nothing.
+    expect(keys).not.toContain("Tobacco campaign");
+    expect(keys).not.toContain("City destination branding RFI (likely Bremerton)");
+    expect(keys).toContain("Destination marketing, City of Laredo, Texas");
     for (const g of r.golden) expect(JSON.stringify(g.notice)).not.toMatch(/Strong fit/);
     const rfi = r.golden.find(g => g.notice.title.startsWith("Request for Information"))!;
     expect(rfi.expected).toBe("answer");
