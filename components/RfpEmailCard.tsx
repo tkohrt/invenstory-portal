@@ -93,7 +93,7 @@ export default function RfpEmailCard({ tenantId, delivery, editions, tally }: {
         </div>
       </div>
       <label className="gov-stamp" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} /> Paused: send nothing (previews still work)
+        <input type="checkbox" checked={paused} onChange={e => setPaused(e.target.checked)} style={{ width: "auto", flex: "none", margin: 0 }} /> Paused: send nothing (previews still work)
       </label>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
         <button type="button" className="btn inline" onClick={() => void save()} disabled={busy === "save" || !dirty}>{busy === "save" ? "Saving…" : dirty ? "Save the email settings" : "✓ Email settings saved"}</button>

@@ -12,6 +12,8 @@ import { rfpEngineOn, getGovReadiness } from "./gov-readiness";
 import { cleanRfpProfile, profileProblem, type RfpProfile } from "@/lib/rfp-profile";
 import { netOf } from "@/lib/rfp-screen-rules";
 import { cleanDelivery, type RfpDelivery } from "@/lib/rfp-delivery";
+import { openTips } from "./rfp-tips";
+import { matchesProfile } from "@/lib/rfp-tips";
 import {
   screenRfp, verdict, BUCKET_OF, LIFT, RUBRIC_VERSION,
   type Action, type Bucket, type Fit, type RfpNoticeInput, type Tier,
@@ -99,6 +101,16 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
     return { ok: false, error: "The candidate pull failed. Has migration 0096 been applied?", runId, ...empty };
   }
   const candidates = (cand ?? []) as Candidate[];
+  // Patch C: For Granted's tips (registration alerts and watched RFP pages),
+  // pulled on their own and matched on this client's codes and keywords, so a
+  // busy federal index never crowds a state or local tip out of the pull.
+  const pulled = new Set(candidates.map(c => c.id));
+  let tipCount = 0;
+  for (const t of await openTips()) {
+    if (pulled.has(t.id) || !matchesProfile(t, prof.profile)) continue;
+    candidates.push({ ...t, naics_match: false });
+    tipCount++;
+  }
 
   const { data: priorRows } = await db.from("rfp_eligible")
     .select("notice_id, first_seen_at, notice_hash, rubric_version, fit, rationale, evidence, deal_breaker, strategic_note, shapeable, client_triage, admin_triage")
@@ -231,7 +243,7 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
   const result = { candidates: candidates.length, screenedOut, scored, reused, deferred: deferredIds.size, counts, newCount: newIds.length, swept };
   await finish(errors.length ? "partial" : "ok", result, {
     new_ids: newIds, new_titles: newTitles,
-    query_log: { naics: prof.profile.naics, keywords: prof.profile.keywords, fit_calls: calling.length, fit_cap: fitCap, daily, reused, deferred: deferredIds.size },
+    query_log: { naics: prof.profile.naics, keywords: prof.profile.keywords, fit_calls: calling.length, fit_cap: fitCap, daily, reused, deferred: deferredIds.size, tips: tipCount },
   });
   return { ok: true, runId, ...result };
 }

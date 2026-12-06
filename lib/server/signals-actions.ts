@@ -69,6 +69,33 @@ export async function setSourceTrustAction(id: string, trust: string): Promise<R
   return { ok: true };
 }
 
+/**
+ * Say what a source covers (patch C). "RFPs and procurement" puts it on the
+ * RFP lane: what it produces becomes RFP tips for every client's RFP scan,
+ * read every weekday on the RFP budget, and never goes to the grants review
+ * queue. Any other label puts it back on the grants lane. Applies to what the
+ * source produces from now on; audited, because it decides where its words go.
+ */
+export async function setSourceCategoryAction(id: string, category: string): Promise<Result> {
+  const s = await admin();
+  if (!s) return { ok: false, error: "For Granted only." };
+  if (!(CATEGORIES as string[]).includes(category)) return { ok: false, error: "Choose one of the labels." };
+  const { data } = await db.from("signal_source").select("id, kind, label, category, trust").eq("id", String(id)).maybeSingle();
+  const src = data as { id: string; kind: string; label: string; category: string; trust: string | null } | null;
+  if (!src) return { ok: false, error: "That source is not on file." };
+  if (src.category === category) return { ok: true };
+  // A first-party tier is only for a funder's or programme's own page; any other label waits for review.
+  const keepTier = src.trust !== "first_party" || canBeFirstParty(src.kind, category);
+  const { error } = await db.from("signal_source").update({ category, ...(keepTier ? {} : { trust: "review" }) }).eq("id", src.id);
+  if (error) return { ok: false, error: "That did not save. Try again." };
+  await db.from("audit_log").insert({
+    actor_user_id: s.user.id, tenant_id: null, action: "source_category",
+    detail: `${src.label.slice(0, 120)}: ${src.category} to ${category}${keepTier ? "" : " (now waits for review)"}`,
+  });
+  revalidatePath("/admin/reviews");
+  return { ok: true };
+}
+
 /** Read one watched page now, without waiting for the next run. */
 export async function checkSourceNowAction(id: string): Promise<Result<{ message: string }>> {
   const s = await admin();

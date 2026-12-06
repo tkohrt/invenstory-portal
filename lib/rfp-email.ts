@@ -66,7 +66,10 @@ export const isEmpty = (p: EmailPlan) => !p.best.length && !p.wide.length && !p.
 
 // ------------------------------------------------------------- rendering
 
-export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+// Patch C: imported text (the Scout's organization names, a notice's own
+// wording) can carry em dashes; none reaches the email (a For Granted house rule).
+const dashless = (s: string) => s.replace(/\s*[\u2014\u2015]\s*/g, ", ").replace(/\s+\u2013\s+/g, ", ").replace(/\u2013/g, "-");
+export const esc = (s: string) => dashless(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const safeUrl = (u: string | null) => { try { const x = new URL(u ?? ""); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
 const longDate = (d: Date) => d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "America/New_York" });
 export function dueLine(r: Pick<EmailRow, "dueAt" | "dueDateOnly">, today: Date): string {

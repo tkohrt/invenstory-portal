@@ -5,11 +5,11 @@
 // this tab is where sources are added, approved and kept healthy.
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { addSourceAction, setSourceActiveAction, checkSourceNowAction, readHeldAction, setSourceTrustAction } from "@/lib/server/signals-actions";
+import { addSourceAction, setSourceActiveAction, checkSourceNowAction, readHeldAction, setSourceTrustAction, setSourceCategoryAction } from "@/lib/server/signals-actions";
 import { matchSignalsNowAction } from "@/lib/server/curated-actions";
 import { TRUST_LABEL, TRUST_WHY, canBeFirstParty, scoreLine, type Scorecard } from "@/lib/trust";
 import {
-  KIND_LABEL, CATEGORY_LABEL, CATEGORIES, STATUS_LABEL, HEALTH_LABEL, sourceHealth, suggestedFollows, awaitingApproval, scoutCandidate,
+  KIND_LABEL, CATEGORY_LABEL, CATEGORIES, STATUS_LABEL, HEALTH_LABEL, sourceHealth, suggestedFollows, awaitingApproval, scoutCandidate, rfpLane,
   type SourceRow, type SignalRow, type SourceKind,
 } from "@/lib/signals";
 
@@ -125,8 +125,15 @@ export default function AdminSignals({ sources: allSources, recent, held, inbox,
                       : <span className="sg-addr">{s.address}</span>}
                   </td>
                   <td>{KIND_LABEL[s.kind]}</td>
-                  <td>{CATEGORY_LABEL[s.category]}</td>
                   <td>
+                    <select value={s.category} aria-label={`What ${s.label} covers`} disabled={busy === `c${s.id}`} className="sg-cat"
+                      onChange={e => { const c = e.target.value; void run(`c${s.id}`, () => setSourceCategoryAction(s.id, c),
+                        c === "rfp" ? "Changed. What this source produces from now on becomes RFP tips, read every weekday." : "Changed. What this source produces from now on goes to the grants review queue."); }}>
+                      {CATEGORIES.map(c => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+                    </select>
+                  </td>
+                  <td>
+                    {rfpLane(s) ? <span className="ov-tag" title="Read every weekday into tips in the RFP index. Every client with the RFP Engine on meets them in its next scan, matched on its own profile; nothing goes to the grants review queue.">RFP tips for every client&rsquo;s scan</span> : <>
                     <span className={s.trust === "first_party" ? "ov-tag gt-pending" : "ov-tag"} title={TRUST_WHY[s.trust === "first_party" ? "first_party" : "review"]}>{TRUST_LABEL[s.trust === "first_party" ? "first_party" : "review"]}</span>
                     {scores[s.id]?.considered ? <span className="sg-why">{scoreLine(scores[s.id])}</span> : null}
                     {s.demoted_at && s.trust !== "first_party" && <span className="sg-why"><span className="ov-tag sg-warn">moved to review</span> {s.demoted_note}</span>}
@@ -137,6 +144,7 @@ export default function AdminSignals({ sources: allSources, recent, held, inbox,
                           s.trust === "first_party" ? "Changed. What this source produces from now on waits for review." : "Changed. Opportunities this source produces from now on reach matched clients with the not-yet-reviewed label.")}>
                         {s.trust === "first_party" ? "Make it wait for review" : "It is the funder's own"}</button></>
                     )}
+                    </>}
                   </td>
                   <td><span className={HEALTH_TAG[h.state]} title={h.why}>{HEALTH_LABEL[h.state]}</span><br /><span className="sg-why">{h.why}</span></td>
                   <td className="fm-nowrap">{day(s.last_checked_at)}</td>

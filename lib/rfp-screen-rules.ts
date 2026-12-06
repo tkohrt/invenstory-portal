@@ -222,6 +222,11 @@ export type Net = "best" | "wide";
  */
 export function netOf(r: { action: string; fit: string | null; gate_result: string; stated_value: number | null }, p: Pick<RfpProfile, "floorBest" | "floorWide">): Net | null {
   if (["pass", "skip_team", "cannot_score", "track_recompete"].includes(r.action)) return null;
+  // Patch C: no fit, no net. An early-stage notice is a watch and is never
+  // judged, so it reached the Wide net with nothing saying it suited the
+  // client (the first edition's only row). It reaches the client as an early
+  // warning or once it opens and is judged.
+  if (!r.fit) return null;
   if (p.floorWide !== null && r.stated_value !== null && r.stated_value < p.floorWide) return null;
   const strong = r.fit === "High" || r.fit === "Medium";
   const meetsFloor = p.floorBest === null || r.stated_value === null || r.stated_value >= p.floorBest;

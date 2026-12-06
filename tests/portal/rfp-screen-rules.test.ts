@@ -116,8 +116,12 @@ describe("nets", () => {
   it("puts strong fits over the floor in Best, the rest of what is shown in Wide", () => {
     expect(netOf({ action: "bid", fit: "High", gate_result: "check", stated_value: null }, floors)).toBe("best");
     expect(netOf({ action: "lean_bid", fit: "Medium", gate_result: "open", stated_value: 30000 }, floors)).toBe("wide");
-    expect(netOf({ action: "watch", fit: null, gate_result: "open", stated_value: null }, floors)).toBe("wide");
+    expect(netOf({ action: "watch", fit: "Medium", gate_result: "open", stated_value: null }, floors)).toBe("wide");
     expect(netOf({ action: "pass", fit: "Low", gate_result: "open", stated_value: null }, floors)).toBeNull();
+  });
+  it("patch C: shows nothing with no fit judgment (an unjudged watch is not a Wide net row)", () => {
+    expect(netOf({ action: "watch", fit: null, gate_result: "open", stated_value: null }, floors)).toBeNull();
+    expect(netOf({ action: "watch_gate_plan", fit: null, gate_result: "check", stated_value: null }, floors)).toBeNull();
   });
 });
 

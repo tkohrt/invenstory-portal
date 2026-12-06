@@ -8,6 +8,33 @@
 // healthy or not, so no aggregator going dark can take the pipeline with it.
 
 import type { Trust } from "@/lib/trust";
+
+/**
+ * Patch C: a source on the RFP lane, labelled "RFPs and procurement" or found
+ * by the RFP Scout. What it produces is read into RFP tips for every client's
+ * RFP scan (lib/server/rfp-tips.ts), never into the grants review queue.
+ */
+export function rfpLane(s: { category?: string | null; origin?: string | null }): boolean {
+  return s.category === "rfp" || s.origin === "scout";
+}
+/**
+ * Procurement platforms and agency bid systems For Granted is registered on
+ * (patch C). Mail from one is labelled "RFPs and procurement" when its sender
+ * is first seen, whatever address it arrived at: forwarded mail reaches the
+ * portal addressed to the forwarding target, so the address cannot say it
+ * came through rfp@. A platform not on the list is labelled by a person on
+ * the Sources tab. Keep in step with migration 0108's relabel.
+ */
+const PROCUREMENT_SENDERS = /(^|\.)(opengov\.com|bidnet\.com|bidnetdirect\.com|cuyahogacountyprocurement@infor\.com|cincinnati-oh\.gov|gobonfire\.com|bonfirehub\.com|gob2g\.com|diversitysoftware\.com|munisselfservice\.com|munis\.summitoh\.net|infotechexpress\.com|bidexpress\.com|publicpurchase\.com|ohiobuys\.ohio\.gov|procure\.ohio\.gov)$/i;
+export function procurementSender(address: string): boolean {
+  const a = (address ?? "").toLowerCase();
+  if (a === "cuyahogacountyprocurement@infor.com") return true;
+  const domain = a.includes("@") ? a.split("@")[1]! : a;
+  return PROCUREMENT_SENDERS.test(domain);
+}
+
+/** RFP pages are read every weekday, not weekly: a solicitation can open and close inside a week. */
+export const RFP_PAGE_EVERY_DAYS = 0.8;
 export type SourceKind = "page" | "bluesky" | "email";
 export type SourceCategory = "funder" | "accelerator" | "rfp" | "aggregator";
 export type SourceOrigin = "manual" | "dossier" | "follows" | "inbox" | "scout";
@@ -117,9 +144,10 @@ export const QUIET_AFTER_DAYS = 45;
 
 const daysSince = (iso: string | null, now: Date) => iso ? (now.getTime() - Date.parse(iso)) / 86_400_000 : Infinity;
 
-/** Is a watched page due for its weekly re-read? */
-export function pageDue(s: Pick<SourceRow, "active" | "kind" | "last_checked_at">, now = new Date()): boolean {
-  return s.kind === "page" && s.active && daysSince(s.last_checked_at, now) >= PAGE_EVERY_DAYS;
+/** Is a watched page due for its re-read? Weekly, or every weekday for an RFP page (patch C). */
+export function pageDue(s: Pick<SourceRow, "active" | "kind" | "last_checked_at"> & Partial<Pick<SourceRow, "category" | "origin">>, now = new Date()): boolean {
+  const every = rfpLane(s) ? RFP_PAGE_EVERY_DAYS : PAGE_EVERY_DAYS;
+  return s.kind === "page" && s.active && daysSince(s.last_checked_at, now) >= every;
 }
 
 /** A sender whose first mail arrived and has never been approved: nothing of theirs has been read. */

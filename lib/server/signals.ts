@@ -12,10 +12,11 @@ import { db } from "./db";
 import { readUrl, readHtml, Plain } from "./read-url";
 import { parseListText, fileLeads } from "./curated";
 import { htmlToText } from "@/lib/application-text";
+import { readRfpSignal } from "./rfp-tips";
 import { urlKey } from "@/lib/web-discovery";
 import { defaultTrust, canBeFirstParty, scorecard, demotedNote, type Trust, type Decision, type Scorecard } from "@/lib/trust";
 import {
-  textForFingerprint, looksLikeFunding, linksIn, pageDue, weekListName, emailSender, freshTimestamp, normalizeAddress,
+  textForFingerprint, looksLikeFunding, linksIn, pageDue, rfpLane, procurementSender, weekListName, emailSender, freshTimestamp, normalizeAddress,
   blueskyDue, postSignal, BLUESKY_FIRST_READ_DAYS, inlineLinks, entryUrl, MAX_PENDING_SENDERS,
   type SourceRow, type SignalRow, type SignalStatus, type SourceKind, type SourceCategory, type SourceOrigin,
 } from "@/lib/signals";
@@ -205,12 +206,12 @@ export async function fileSignal(a: {
     const { data: prior } = await db.from("signal").select("id, status").eq("source_id", a.source.id).eq("external_id", base.external_id).maybeSingle();
     const p = prior as { id: string; status: SignalStatus } | null;
     if (!p || a.hold || a.skip || !UNSETTLED.includes(p.status)) return null;
-    return readSignal(p.id, a.text, a.budget, a.url, a.source);
+    return readSignal(p.id, a.text, a.budget, a.url, a.source, a.source.kind === "email" ? a.title : null);
   }
   const id = (row as { id: string }).id;
   if (a.hold) return { status: "held", entries: 0 };
   if (a.skip) return { status: "skipped", entries: 0 };
-  const done = await readSignal(id, a.text, a.budget, a.url, a.source);
+  const done = await readSignal(id, a.text, a.budget, a.url, a.source, a.source.kind === "email" ? a.title : null);
   if (!unsettled(done)) await db.from("signal_source").update({ last_signal_at: new Date().toISOString() }).eq("id", a.source.id);
   return done;
 }
@@ -228,7 +229,12 @@ const CLAIM_STALE_MS = 15 * 60_000;
  * it, and its trust tier decides whether an opportunity goes live with the
  * "not yet reviewed" label or waits (lib/trust.ts publishes).
  */
-export async function readSignal(signalId: string, text: string, budget: Budget, sourceUrl: string | null = null, from: (Pick<SourceRow, "id" | "kind" | "trust"> & { label?: string | null }) | null = null): Promise<Outcome> {
+export async function readSignal(signalId: string, text: string, budget: Budget, sourceUrl: string | null = null,
+  from: (Pick<SourceRow, "id" | "kind" | "trust"> & Partial<Pick<SourceRow, "category" | "origin" | "address">> & { label?: string | null }) | null = null,
+  /** The email's subject line (patch C): how account mail is told apart. */
+  subject: string | null = null): Promise<Outcome> {
+  // Patch C: an RFP-lane source's reads become RFP tips for every client's scan, never grant entries.
+  if (from && rfpLane(from)) return readRfpSignal(signalId, text, budget, sourceUrl, { id: from.id, kind: from.kind, label: from.label ?? null, address: from.address ?? null }, subject);
   const settle = async (status: SignalStatus, entries = 0, listId: string | null = null) => {
     await db.from("signal").update({ status, entries, curated_list_id: listId }).eq("id", signalId);
     return { status, entries };
@@ -302,9 +308,14 @@ export async function checkPage(s: SourceRow, budget: Budget): Promise<{ changed
   return { changed: true, status: r?.status, entries: r?.entries };
 }
 
-/** The weekly page watch: every active page that is due, oldest check first. */
-export async function runPageWatch(budget: Budget): Promise<{ checked: number; changed: number; filed: number; failed: number }> {
-  const due = (await activeSources("page")).filter(s => pageDue(s));
+/**
+ * The page watch: every active page that is due, oldest check first. Patch C:
+ * one lane at a time, each on its own run and budget. "funding" pages are
+ * read weekly by the signals run; "rfp" pages every weekday by the RFP
+ * signals run (/api/cron/rfp-signals).
+ */
+export async function runPageWatch(budget: Budget, lane: "funding" | "rfp" = "funding"): Promise<{ checked: number; changed: number; filed: number; failed: number }> {
+  const due = (await activeSources("page")).filter(s => rfpLane(s) === (lane === "rfp") && pageDue(s));
   const out = { checked: 0, changed: 0, filed: 0, failed: 0 };
   for (const s of due) {
     if (Date.now() > budget.stopAt) { console.error(`[signals] page watch stopped early; ${due.length - out.checked} page(s) wait for the next run`); break; }
@@ -318,11 +329,14 @@ export async function runPageWatch(budget: Budget): Promise<{ checked: number; c
 }
 
 /** Approved senders' mail left unread (the budget ran out, the parser was unavailable, or a reader died mid-read), for the next run to finish. */
-export async function pendingEmail(limit = 20): Promise<string[]> {
+export async function pendingEmail(limit = 20, lane: "funding" | "rfp" = "funding"): Promise<string[]> {
   const stale = new Date(Date.now() - CLAIM_STALE_MS).toISOString();
-  const { data } = await db.from("signal").select("id, signal_source!inner(kind, active)")
+  let q = db.from("signal").select("id, signal_source!inner(kind, active, category)")
     .or(`status.in.(new,failed),and(status.eq.reading,claimed_at.lt."${stale}")`)
-    .eq("signal_source.kind", "email").eq("signal_source.active", true)
+    .eq("signal_source.kind", "email").eq("signal_source.active", true);
+  // Patch C: each lane finishes its own mail on its own budget.
+  q = lane === "rfp" ? q.eq("signal_source.category", "rfp") : q.neq("signal_source.category", "rfp");
+  const { data } = await q
     .gte("seen_at", new Date(Date.now() - 14 * 86_400_000).toISOString()).order("seen_at", { ascending: true }).limit(limit);
   return ((data ?? []) as { id: string }[]).map(r => r.id);
 }
@@ -497,6 +511,26 @@ export async function fetchReceivedEmail(emailId: string): Promise<ReceivedEmail
 }
 
 /**
+ * Patch C: an address whose mail is procurement alerts. A sender whose mail
+ * arrives addressed to one is an RFP-lane source ("RFPs and procurement"):
+ * its alerts become RFP tips, never grant entries. rfp@in.forgranted.com is
+ * there for when rfp@forgranted.com forwards to its own receiving address
+ * (forwarded mail arrives addressed to the forwarding target). RFP_INBOX
+ * overrides; an address must also be in SIGNALS_INBOX to be read at all.
+ * A known procurement platform is on the RFP lane wherever its mail arrives
+ * (lib/signals.ts procurementSender).
+ */
+export function rfpInboxes(): string[] {
+  return (process.env.RFP_INBOX ?? "rfp@forgranted.com, rfp@in.forgranted.com").split(/[\s,;]+/).map(x => normalizeAddress("email", x)).filter((x): x is string => !!x);
+}
+const toRfpInbox = (to: string[]) => { const r = rfpInboxes(); return to.some(t => r.includes(normalizeAddress("email", t) ?? "")); };
+
+/** The addresses whose mail the portal reads (SIGNALS_INBOX, comma- or space-separated). */
+export function signalsInboxes(): string[] {
+  return (process.env.SIGNALS_INBOX ?? "").split(/[\s,;]+/).map(x => normalizeAddress("email", x)).filter((x): x is string => !!x);
+}
+
+/**
  * Take in one received email. A sender seen for the first time is recorded
  * switched off and its mail HELD, unread by the parser, until For Granted
  * approves the sender: the inbox address is public by nature, and an
@@ -510,8 +544,10 @@ export async function ingestEmail(emailId: string, budget: Budget): Promise<{ ok
   // Only mail addressed to the signals inbox is ours. The address is required
   // (the route refuses to run without it): a receiving domain accepts mail for
   // any name, and the portal must not read whatever arrives.
-  const inbox = (process.env.SIGNALS_INBOX ?? "").trim().toLowerCase();
-  if (!inbox || !mail.to.some(t => normalizeAddress("email", t) === inbox)) return { ok: true, reason: "not addressed to the signals inbox" };
+  // Patch C: SIGNALS_INBOX may list several addresses (comma-separated), so a
+  // second receiving address (rfp@in.forgranted.com) can be read beside the first.
+  const inboxes = signalsInboxes();
+  if (!inboxes.length || !mail.to.some(t => inboxes.includes(normalizeAddress("email", t) ?? ""))) return { ok: true, reason: "not addressed to the signals inbox" };
   const who = emailSender(mail.from);
   if (!who) return { ok: true, reason: "no readable sender" };
   // A flood of mail from invented senders must not bury the list: past a cap
@@ -525,10 +561,15 @@ export async function ingestEmail(emailId: string, budget: Budget): Promise<{ ok
       return { ok: true, reason: "too many senders awaiting approval" };
     }
   }
-  const src = await upsertSource({ kind: "email", address: who.address, label: who.name, category: "aggregator", origin: "inbox", active: false });
+  const rfp = toRfpInbox(mail.to) || procurementSender(who.address);
+  const src = await upsertSource({ kind: "email", address: who.address, label: who.name, category: rfp ? "rfp" : "aggregator", origin: "inbox", active: false });
   if (!src.ok) return { ok: false, reason: src.error };
   const now = new Date().toISOString();
-  await db.from("signal_source").update({ last_checked_at: now, last_ok_at: now, last_error: null }).eq("id", src.source.id);
+  // Patch C: a sender first seen before the RFP inbox existed, still unapproved, moves to the RFP lane when its mail comes to rfp@.
+  // An approved sender's label is a person's choice and is left alone.
+  const relabel = rfp && src.source.category !== "rfp" && !src.source.active && src.source.origin === "inbox";
+  if (relabel) src.source.category = "rfp";
+  await db.from("signal_source").update({ last_checked_at: now, last_ok_at: now, last_error: null, ...(relabel ? { category: "rfp" } : {}) }).eq("id", src.source.id);
   const r = await fileSignal({
     source: src.source, externalId: emailId, title: mail.subject, text: mail.text.slice(0, 20_000), url: null, budget,
     hold: !src.source.active, note: linksIn(mail.text).join("\n") || null,
@@ -538,8 +579,9 @@ export async function ingestEmail(emailId: string, budget: Budget): Promise<{ ok
 
 /** Read mail that was held, once its sender is approved (re-fetched from Resend, which keeps received mail). */
 export async function readHeldEmail(signalId: string, budget: Budget): Promise<{ ok: boolean; status?: SignalStatus; entries?: number; error?: string }> {
-  const { data } = await db.from("signal").select("id, external_id, status, source_id, signal_source(kind, active)").eq("id", signalId).maybeSingle();
-  const row = data as unknown as { id: string; external_id: string; status: SignalStatus; source_id: string; signal_source: { kind: SourceKind; active: boolean } | null } | null;
+  const { data } = await db.from("signal").select("id, external_id, status, source_id, signal_source(kind, active, category, origin, address, label)").eq("id", signalId).maybeSingle();
+  const row = data as unknown as { id: string; external_id: string; status: SignalStatus; source_id: string;
+    signal_source: { kind: SourceKind; active: boolean; category: SourceCategory; origin: SourceOrigin; address: string; label: string } | null } | null;
   if (!row || row.signal_source?.kind !== "email") return { ok: false, error: "That is not held mail." };
   if (!row.signal_source.active) return { ok: false, error: "Approve the sender first." };
   if (!["held", "new", "failed", "reading"].includes(row.status)) return { ok: false, error: "That mail has already been read." };
@@ -547,7 +589,10 @@ export async function readHeldEmail(signalId: string, budget: Budget): Promise<{
   if (!mail) return { ok: false, error: "The email could not be fetched from the mail service. Check that RESEND_API_KEY can read received mail." };
   if (row.status === "held") await db.from("signal").update({ status: "new" }).eq("id", row.id).eq("status", "held");
   // Tied to its sender for the record; mail never publishes unreviewed, whatever the sender's row says (lib/trust.ts).
-  const r = await readSignal(row.id, mail.text.slice(0, 20_000), budget, null, { id: row.source_id, kind: "email", trust: "review" });
+  // Patch C: the sender's lane decides the reader; an RFP sender's mail becomes RFP tips.
+  const ss = row.signal_source;
+  const r = await readSignal(row.id, mail.text.slice(0, 20_000), budget, null,
+    { id: row.source_id, kind: "email", trust: "review", category: ss.category, origin: ss.origin, address: ss.address, label: ss.label }, mail.subject);
   if (!unsettled(r)) await db.from("signal_source").update({ last_signal_at: new Date().toISOString() }).eq("id", row.source_id);
   return { ok: true, ...r };
 }
