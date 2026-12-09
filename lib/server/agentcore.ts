@@ -6,6 +6,7 @@ import "server-only";
 //
 //   AGENTCORE_GATEWAY_URL      https://<id>.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp
 //   AGENTCORE_WEB_SEARCH_TOOL  optional: the tool's exact name (else found by tools/list)
+//   AGENTCORE_MCP_VERSION      optional: the MCP protocol version to ask for (default MCP_VERSION)
 //
 // The IAM user behind PORTAL_AWS_ACCESS_KEY_ID needs bedrock-agentcore:InvokeGateway
 // on that gateway. Pricing: $7 per 1,000 queries (AgentCore pricing page).
@@ -15,6 +16,15 @@ import { BEDROCK_REGION } from "./bedrock";
 import { decodeSearchResults, gatewayRegion, parseRpcBody, pickSearchTool, searchArguments, type WebResult } from "@/lib/web-search-results";
 
 const GATEWAY_URL = process.env.AGENTCORE_GATEWAY_URL ?? "";
+/**
+ * The MCP protocol version every request names (9 Dec 2026). With no
+ * MCP-Protocol-Version header a server must assume 2025-03-26, and the gateway
+ * stopped accepting that: every tools/list came back "Unsupported protocol
+ * version: 2025-03-26, supported 2025-11-25", so no search ran. If the gateway
+ * moves again, set AGENTCORE_MCP_VERSION to the version its error names.
+ */
+export const MCP_VERSION = "2025-11-25";
+const mcpVersion = () => process.env.AGENTCORE_MCP_VERSION?.trim() || MCP_VERSION;
 
 /** SHA-256 in the shape SigV4 asks for, from node:crypto. */
 class Sha256 {
@@ -45,7 +55,7 @@ async function rpc(method: string, params: Record<string, unknown>, timeoutMs: n
   });
   const signed = await signer.sign({
     method: "POST", protocol: url.protocol, hostname: url.hostname, path: url.pathname, query: {},
-    headers: { host: url.hostname, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    headers: { host: url.hostname, "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": mcpVersion() },
     body,
   });
   const res = await fetch(url, {

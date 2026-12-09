@@ -34,6 +34,8 @@ export default function RfpDiscoveryCard({ tenantId, slotsPerDay, rotation, runs
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState(BLANK);
+  // Shown at once, not only after the page refresh brings the saved value back.
+  const [perDay, setPerDay] = useState(slotsPerDay ?? 0);
 
   if (slotsPerDay === null || rotation === null) {
     return <section className="wc-card gov-admin"><h3>RFP web discovery</h3><p className="wc-sub">Migration 0109 has not been applied yet.</p></section>;
@@ -66,7 +68,7 @@ export default function RfpDiscoveryCard({ tenantId, slotsPerDay, rotation, runs
     setBusy(null);
   };
   const startEdit = (s: RotationSlot) => { setEditing(s.key); setForm({ kind: s.kind, label: s.label, question: s.question }); };
-  const upNext = new Set(nextSlots(rotation, slotsPerDay || 0).map(s => s.key));
+  const upNext = new Set(nextSlots(rotation, perDay).map(s => s.key));
 
   return (
     <section className="wc-card gov-admin">
@@ -80,7 +82,7 @@ export default function RfpDiscoveryCard({ tenantId, slotsPerDay, rotation, runs
 
       <div className="fe-row" style={{ alignItems: "flex-end" }}>
         <div className="fe-field"><label htmlFor="dc-n">Angles searched each weekday</label>
-          <select id="dc-n" value={slotsPerDay} disabled={busy === "n"} onChange={e => void act("n", () => setDiscoverySlotsAction(tenantId, Number(e.target.value)))}>
+          <select id="dc-n" value={perDay} disabled={busy === "n"} onChange={e => { const n = Number(e.target.value); setPerDay(n); void act("n", () => setDiscoverySlotsAction(tenantId, n)); }}>
             {Array.from({ length: MAX_SLOTS_PER_DAY + 1 }, (_, i) => <option key={i} value={i}>{i === 0 ? "Off" : `${i} a weekday`}</option>)}
           </select>
         </div>
