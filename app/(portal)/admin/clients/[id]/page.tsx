@@ -23,6 +23,11 @@ import { scoutImportStatus } from "@/lib/server/scout-import";
 import { rfpEngineOn, getGovReadiness } from "@/lib/server/gov-readiness";
 import { gateLines } from "@/lib/gov-readiness";
 import { tenantIsBrain } from "@/lib/server/brain";
+import RfpDiscoveryCard, { type DiscoveryRunRow } from "@/components/RfpDiscoveryCard";
+import RfpCoverageCard from "@/components/RfpCoverageCard";
+import { getRotation, discoverySlotsFor, recentDiscoveryRuns, leadLaneCounts } from "@/lib/server/rfp-discovery";
+import { checkCoverage, coverageHistory } from "@/lib/server/rfp-coverage";
+import { webSearchAvailable } from "@/lib/server/llm";
 
 export default async function ClientActivityPage({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ m?: string }>;
@@ -73,6 +78,15 @@ export default async function ClientActivityPage({ params, searchParams }: {
     ? await db.from("rfp_run").select("started_at, status, trigger, candidates, scored, counts, new_ids").eq("tenant_id", id).order("started_at", { ascending: false }).limit(1).maybeSingle()
     : { data: null };
   const lastRun: LastRun | null = lastRfpRun ? { ...(lastRfpRun as Omit<LastRun, "new_count"> & { new_ids: string[] }), new_count: ((lastRfpRun as { new_ids: string[] }).new_ids ?? []).length } : null;
+  // Patch D: web discovery's rotation and runs, the leads lane, and coverage against the Scout. Each is never fatal.
+  const [rotation, slotsPerDay, discoveryRuns, lane, coverage, coverageTrend] = rfpOn ? await Promise.all([
+    getRotation(id).catch(() => null),
+    discoverySlotsFor(id).catch(() => null),
+    recentDiscoveryRuns(id).catch(() => []),
+    leadLaneCounts().catch(() => null),
+    scoutStatus?.history ? checkCoverage(id, null, false).catch(() => null) : Promise.resolve(null),
+    coverageHistory(id).catch(() => null),
+  ]) : [null, null, [], null, null, null];
   if (!data) notFound();
   return (
     <>
@@ -86,6 +100,8 @@ export default async function ClientActivityPage({ params, searchParams }: {
       {!brain && <RfpEngineCard tenantId={id} orgName={orgName} on={rfpOn} available={gov.available} interest={gov.interest} gates={gateLines(gov.answers)} />}
       {!brain && rfpOn && rfpProfile && <RfpScanCard tenantId={id} profile={rfpProfile.profile} available={rfpProfile.available} expanded={rfpProfile.expanded} lastRun={lastRun} />}
       {!brain && rfpOn && rfpProfile && <RfpEmailCard tenantId={id} delivery={rfpProfile.delivery} editions={(editionRows ?? []) as SentEdition[]} tally={tally} />}
+      {!brain && rfpOn && <RfpDiscoveryCard tenantId={id} slotsPerDay={slotsPerDay} rotation={rotation} runs={discoveryRuns as DiscoveryRunRow[]} lane={lane} searchAvailable={webSearchAvailable()} />}
+      {!brain && rfpOn && <RfpCoverageCard tenantId={id} summary={coverage && coverage.ok ? coverage.check.summary : null} trend={coverageTrend} />}
       {!brain && rfpOn && <ScoutImportCard tenantId={id} status={scoutStatus} />}
       <AdminChatFeedback items={feedback} />
       <ClientActivityView data={data} voice={voice} reader={reader} />

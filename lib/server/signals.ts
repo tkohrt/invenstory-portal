@@ -267,7 +267,7 @@ export async function readSignal(signalId: string, text: string, budget: Budget,
  * link addresses carry tracking codes that change without the page changing.
  * Anything that is not HTML (a PDF) is read as plain text.
  */
-async function readPage(url: string, instead: string): Promise<{ text: string; plain: string; url: string }> {
+export async function readPage(url: string, instead: string): Promise<{ text: string; plain: string; url: string }> {
   try {
     const page = await readHtml(url, instead);
     const plain = htmlToText(page.html);

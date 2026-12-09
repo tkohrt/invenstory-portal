@@ -15,7 +15,7 @@ import type { Trust } from "@/lib/trust";
  * RFP scan (lib/server/rfp-tips.ts), never into the grants review queue.
  */
 export function rfpLane(s: { category?: string | null; origin?: string | null }): boolean {
-  return s.category === "rfp" || s.origin === "scout";
+  return s.category === "rfp" || s.origin === "scout" || s.origin === "discovery";
 }
 /**
  * Procurement platforms and agency bid systems For Granted is registered on
@@ -37,7 +37,7 @@ export function procurementSender(address: string): boolean {
 export const RFP_PAGE_EVERY_DAYS = 0.8;
 export type SourceKind = "page" | "bluesky" | "email";
 export type SourceCategory = "funder" | "accelerator" | "rfp" | "aggregator";
-export type SourceOrigin = "manual" | "dossier" | "follows" | "inbox" | "scout";
+export type SourceOrigin = "manual" | "dossier" | "follows" | "inbox" | "scout" | "discovery";
 export type SignalStatus = "new" | "reading" | "filed" | "nothing" | "skipped" | "held" | "failed";
 
 export const KIND_LABEL: Record<SourceKind, string> = { page: "Watched page", bluesky: "Bluesky account", email: "Newsletter sender" };
@@ -64,9 +64,12 @@ export interface SourceRow {
   note?: string | null;
 }
 
-/** Patch A: a source the RFP Scout found, not yet turned on by a person. Kept off the main table. */
+/**
+ * Patch A: a source the RFP Scout found, not yet turned on by a person. Kept
+ * off the main table. Patch D: so is a bid board RFP web discovery found.
+ */
 export function scoutCandidate(s: Pick<SourceRow, "origin" | "active" | "last_checked_at">): boolean {
-  return s.origin === "scout" && !s.active && !s.last_checked_at;
+  return (s.origin === "scout" || s.origin === "discovery") && !s.active && !s.last_checked_at;
 }
 
 export interface SignalRow {

@@ -68,6 +68,8 @@ export const DEMO_WIPE_TABLES: readonly string[] = [
   "rfp_history", "rfp_watch",
   // The client email (0106): taps before the editions they point to.
   "rfp_feedback", "rfp_email",
+  // RFP web discovery and the coverage check (0109).
+  "rfp_discovery_run", "rfp_rotation", "rfp_coverage_check",
 ];
 
 /**

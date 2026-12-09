@@ -124,8 +124,12 @@ const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export interface TipContext {
-  /** The signal the tip was read from. */
-  signalId: string;
+  /** The signal the tip was read from; null for a page web discovery found (patch D). */
+  signalId: string | null;
+  /** Patch D: how the text reached the portal, when not through a signal ("discovery", "trace"). */
+  via?: "discovery" | "trace";
+  /** Patch D: For Granted-only provenance kept in raw (the rotation slot, the lead traced). */
+  extra?: Record<string, unknown>;
   /** The watched page or sender it came from: shown to For Granted, never to a client. */
   sourceLabel: string;
   /** The watched page's address, or null for mail. A tip with no link of its own points here. */
@@ -179,7 +183,7 @@ export function tipRows(tips: Tip[], c: TipContext): TipRow[] {
       description,
       description_url: url,
       evidence_tier: tipTier(c.sourceHost, url),
-      raw: { signal_id: c.signalId, from: c.sourceLabel.slice(0, 200), source_url: c.sourceUrl, issuer },
+      raw: { signal_id: c.signalId, from: c.sourceLabel.slice(0, 200), source_url: c.sourceUrl, issuer, ...(c.via ? { via: c.via } : {}), ...(c.extra ?? {}) },
       content_hash: sha([title, agency ?? "", number ?? "", due?.at ?? "", url, summary ?? "", t.kind].join("\n")),
       last_seen: now.toISOString(),
       status: "active",

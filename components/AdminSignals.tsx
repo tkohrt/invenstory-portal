@@ -168,10 +168,10 @@ export default function AdminSignals({ sources: allSources, recent, held, inbox,
       {candidates.length > 0 && (
         <section className="cu-card">
           <div className="cu-head">
-            <h3>From the RFP Scout</h3>
+            <h3>RFP sources waiting for approval</h3>
             <span className="cu-sub">
-              {candidates.length} places the Scout found worth watching between April and November 2026, waiting for approval. Each is off until turned on.
-              Best left off until patch C wires RFP pages into the RFP Engine: turned on today, a page is read like a funder&rsquo;s page and its changes go to the Ground Truth review queue. Aggregators stay leads either way: what they carry is traced to the issuing agency before anyone scores it.
+              {candidates.length} places worth watching, found by the RFP Scout (April to November 2026) or by RFP web discovery, waiting for approval. Each is off until turned on.
+              Turned on, a page is read every weekday into RFP tips for every client&rsquo;s scan. Aggregators stay leads either way: what they carry is traced to the issuing agency before anyone scores it.
             </span>
           </div>
           {(["rfp", "aggregator"] as const).map(cat => {
@@ -181,12 +181,12 @@ export default function AdminSignals({ sources: allSources, recent, held, inbox,
               <details key={cat} style={{ marginTop: 8 }}>
                 <summary><b>{cat === "rfp" ? "Issuers' own pages" : "Aggregators and trackers"}</b> ({list.length})</summary>
                 <table className="do-table sg-table">
-                  <thead><tr><th>Source</th><th>Why the Scout kept it</th><th></th></tr></thead>
+                  <thead><tr><th>Source</th><th>Why it was kept</th><th></th></tr></thead>
                   <tbody>
                     {list.map(s => (
                       <tr key={s.id}>
                         <td><b>{s.label}</b><br />{web(s.address) && <a href={s.address} target="_blank" rel="noopener noreferrer" className="sg-addr">{s.address.replace(/^https?:\/\//, "").slice(0, 70)} ↗</a>}</td>
-                        <td className="sg-why">{(s.note ?? "").replace(/^From the RFP Scout\.\s*/, "") || "No note."}</td>
+                        <td className="sg-why">{s.origin === "discovery" ? (s.note ?? "Found by RFP web discovery.") : (s.note ?? "").replace(/^From the RFP Scout\.\s*/, "") || "No note."}</td>
                         <td className="sg-acts">
                           <button type="button" className="sb-btn sb-secondary sb-sm" disabled={busy === `a${s.id}`}
                             onClick={() => void run(`a${s.id}`, () => setSourceActiveAction(s.id, true), "Turned on. It moves to the list above.")}>Turn on</button>

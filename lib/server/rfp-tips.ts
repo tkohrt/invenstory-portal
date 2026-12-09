@@ -18,7 +18,7 @@ import { chatComplete } from "./llm";
 import { withAiUsage } from "./ai-usage";
 import type { Budget } from "./signals";
 import { TIP_SYSTEM, tipUserPrompt, parseTips } from "@/lib/rfp-tip-prompt";
-import { tipRows, isAccountMail, looksLikeSolicitation, hostOf, TIPS_SOURCE_KEY } from "@/lib/rfp-tips";
+import { tipRows, isAccountMail, looksLikeSolicitation, hostOf, TIPS_SOURCE_KEY, type TipContext, type TipRow } from "@/lib/rfp-tips";
 import type { SignalStatus } from "@/lib/signals";
 
 const CLAIM_STALE_MS = 15 * 60_000;
@@ -65,29 +65,68 @@ export async function readRfpSignal(signalId: string, text: string, budget: Budg
   if (!claimed?.length) return { status: "reading", entries: 0 };
   budget.parses -= 1;
 
+  const r = await fileTips(text, {
+    signalId, sourceLabel: from.label ?? from.address ?? "", sourceUrl, sourceHost: sourceHostOf(from, sourceUrl),
+  }, sourceId);
+  if (!r.ok) return settle("failed", 0, r.unreadable ? "The reader's reply could not be read; it will be tried again." : null);
+  return r.fresh ? settle("filed", r.fresh) : settle("nothing");
+}
+
+export interface FileTipsResult {
+  ok: boolean; unreadable?: boolean;
+  /** The rows filed (or refreshed) in the index. */
+  rows: TipRow[];
+  /** How many of them were new to the index. */
+  fresh: number;
+}
+
+/**
+ * The read itself, apart from any signal (patch D): one model call reads the
+ * text into tips, tipRows checks them, and they are filed in the index under
+ * For Granted's source. Used by readRfpSignal and by web discovery, which
+ * reads an issuer's page it found and files what the page says. The caller
+ * checks the budget and wraps the call in its own usage context.
+ */
+export async function fileTips(text: string, c: Omit<TipContext, "text" | "now">, sourceId?: string | null): Promise<FileTipsResult> {
+  const sid = sourceId ?? await tipsSourceId();
+  if (!sid) return { ok: false, rows: [], fresh: 0 };
   const now = new Date();
   const body = text.slice(0, 20_000);
   const res = await withAiUsage({ tenantId: null, userId: null, actor: "system", feature: "rfp_tips" }, () => chatComplete({
-    system: TIP_SYSTEM, user: tipUserPrompt(body, sourceUrl, now.toISOString().slice(0, 10)), maxTokens: 4000, temperature: 0,
+    system: TIP_SYSTEM, user: tipUserPrompt(body, c.sourceUrl, now.toISOString().slice(0, 10)), maxTokens: 4000, temperature: 0,
   }));
-  if (!res?.text) return settle("failed");
+  if (!res?.text) return { ok: false, rows: [], fresh: 0 };
   const tips = parseTips(res.text);
-  if (!tips) return settle("failed", 0, "The reader's reply could not be read; it will be tried again.");
-  const rows = tipRows(tips, {
-    signalId, sourceLabel: from.label ?? from.address ?? "", sourceUrl, sourceHost: sourceHostOf(from, sourceUrl), text: body, now,
-  }).map(r => ({ ...r, source_id: sourceId }));
-  if (!rows.length) return settle("nothing");
+  if (!tips) return { ok: false, unreadable: true, rows: [], fresh: 0 };
+  return fileTipRows(tipRows(tips, { ...c, text: body, now }), sid);
+}
 
+/** File checked rows in the index; counts which were new. No model call. */
+export async function fileTipRows(rows: TipRow[], sourceId?: string | null): Promise<FileTipsResult> {
+  const sid = sourceId ?? await tipsSourceId();
+  if (!sid) return { ok: false, rows: [], fresh: 0 };
+  if (!rows.length) return { ok: true, rows: [], fresh: 0 };
   // Which are new to the index, so "filed" counts only those (a repeat alert is not news).
   // tenant-safe: rfp_notice is the shared public index, not tenant data.
-  const { data: known } = await db.from("rfp_notice").select("notice_id").eq("source_id", sourceId).in("notice_id", rows.map(r => r.notice_id));
-  const seen = new Set(((known ?? []) as { notice_id: string }[]).map(k => k.notice_id));
+  const { data: known } = await db.from("rfp_notice").select("notice_id, status, closed_at, raw").eq("source_id", sid).in("notice_id", rows.map(r => r.notice_id));
+  const prior = new Map(((known ?? []) as { notice_id: string; status: string; closed_at: string | null; raw: Record<string, unknown> | null }[]).map(k => [k.notice_id, k]));
+  const seen = new Set(prior.keys());
+  // Patch D: an aggregator lead already traced to its issuer stays archived,
+  // and its trace record survives the lead being seen again.
+  const withSource = rows.map(r => {
+    const p = prior.get(r.notice_id);
+    const trace = p?.raw && typeof p.raw === "object" ? (p.raw as { trace?: unknown }).trace : undefined;
+    return {
+      ...r, source_id: sid,
+      ...(trace ? { raw: { ...(r.raw as Record<string, unknown>), trace } } : {}),
+      ...(p?.status === "archived" ? { status: "archived", closed_at: p.closed_at } : {}),
+    };
+  });
   // Upsert on the index's own key. first_seen is not in the payload, so a re-read keeps it.
   // tenant-safe: rfp_notice is the shared public index; these rows are For Granted's own source.
-  const { error } = await db.from("rfp_notice").upsert(rows, { onConflict: "source_id,notice_id" });
-  if (error) { console.error("[rfp-tips] not filed", error.message); return settle("failed"); }
-  const fresh = rows.filter(r => !seen.has(r.notice_id)).length;
-  return fresh ? settle("filed", fresh) : settle("nothing");
+  const { error } = await db.from("rfp_notice").upsert(withSource, { onConflict: "source_id,notice_id" });
+  if (error) { console.error("[rfp-tips] not filed", error.message); return { ok: false, rows: [], fresh: 0 }; }
+  return { ok: true, rows, fresh: rows.filter(r => !seen.has(r.notice_id)).length };
 }
 
 /** Tips whose due date has passed are closed, so the index says what is open (the candidate pull also checks the date). */

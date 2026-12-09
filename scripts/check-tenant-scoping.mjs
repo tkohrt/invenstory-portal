@@ -62,6 +62,8 @@ const TENANT_SCOPED = new Set([
   "rfp_history", "rfp_watch",
   // The client email's editions and taps (0106).
   "rfp_email", "rfp_feedback",
+  // RFP web discovery and the coverage check (0109).
+  "rfp_rotation", "rfp_discovery_run", "rfp_coverage_check",
 ]);
 // app_user is tenant-scoped but identity lookups legitimately key on auth_id.
 const IDENTITY_OK = new Set(["app_user"]);
