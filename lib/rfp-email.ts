@@ -98,7 +98,7 @@ const ACTION_LINE: Record<string, string> = {
 export const actionLine = (a: string) => ACTION_LINE[a] ?? "Take a look";
 const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
-const BTN = "display:inline-block;padding:7px 14px;border-radius:6px;font-size:13px;text-decoration:none;margin-right:8px";
+const BTN = "display:inline-block;padding:7px 14px;border-radius:6px;font-size:13px;text-decoration:none;margin:0 8px 6px 0";
 function rowHtml(r: EmailRow, i: EmailInput, stretch: boolean): string {
   const url = safeUrl(r.url);
   const buyer = [r.agency, r.contactName ? `Contact: ${r.contactName}${r.contactEmail ? ` (${r.contactEmail})` : ""}` : null].filter(Boolean).join(". ");
@@ -111,7 +111,11 @@ function rowHtml(r: EmailRow, i: EmailInput, stretch: boolean): string {
   ].filter(Boolean).map(f => `<div style="color:#7a5b00;font-size:12px;margin-top:3px">${f}</div>`).join("");
   const view = i.view ? i.view(r.noticeId) : null;
   const portal = portalOf(url);
-  const titleHref = view ?? url;
+  // Patch D5: the title goes to the RFP itself (the agency's own notice);
+  // our overview page is its own button. Four buttons under the reason.
+  const titleHref = url ?? view;
+  const sourceNote = url ? [portal.site ? `Source: ${esc(portal.site)}` : null,
+    portal.loginNote && portal.platform !== "SAM.gov" ? `${esc(portal.platform ?? "The site")} needs a free vendor account for the documents` : null].filter(Boolean).join(". ") : "";
   return `<tr><td style="padding:12px 0;border-top:1px solid #e6e6e6">
     <div style="font-size:15px;font-weight:600">${titleHref ? `<a href="${esc(titleHref)}" style="color:#1f4d2e">${esc(r.title)}</a>` : esc(r.title)}${stretch ? ` <span style="font-size:11px;color:#777;font-weight:400">(stretch)</span>` : ""}</div>
     <div style="font-size:13px;color:#333;margin-top:2px">${esc(buyer)}</div>
@@ -119,11 +123,12 @@ function rowHtml(r: EmailRow, i: EmailInput, stretch: boolean): string {
     ${why ? `<div style="font-size:13px;margin-top:6px">${why}${quote}</div>` : ""}
     ${flags}
     <div style="margin-top:9px">
-      ${view ? `<a href="${esc(view)}" style="${BTN};background:#1f4d2e;color:#fff">Open the RFP</a>` : ""}
-      <a href="${esc(i.link(r.noticeId, "worth_a_look"))}" style="${BTN};background:${view ? "#e3ece5" : "#1f4d2e"};color:${view ? "#1f4d2e" : "#fff"}">Worth a look</a>
+      ${url ? `<a href="${esc(url)}" style="${BTN};background:#1f4d2e;color:#fff">Open the RFP source</a>` : ""}
+      ${view ? `<a href="${esc(view)}" style="${BTN};background:#e3ece5;color:#1f4d2e">For Granted overview</a>` : ""}
+      <a href="${esc(i.link(r.noticeId, "worth_a_look"))}" style="${BTN};background:#f1f1f1;color:#1f4d2e">Worth a look</a>
       <a href="${esc(i.link(r.noticeId, "not_for_us"))}" style="${BTN};background:#f1f1f1;color:#333">Not for us</a>
     </div>
-    ${url ? `<div style="font-size:12px;color:#666;margin-top:6px">Agency&rsquo;s own notice: <a href="${esc(url)}" style="color:#1f4d2e">${esc(portal.site ?? "open it")}</a>${portal.loginNote && portal.platform !== "SAM.gov" ? `. ${esc(portal.platform ?? "")} needs a free vendor account for the documents.` : ""}</div>` : ""}
+    ${sourceNote ? `<div style="font-size:12px;color:#666;margin-top:4px">${sourceNote}.</div>` : ""}
   </td></tr>`;
 }
 const section = (title: string, sub: string, body: string) => body ? `
@@ -143,7 +148,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
 <div style="max-width:640px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;color:#1d1d1d">
   <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
   <h1 style="font-size:21px;margin:6px 0 4px">Government RFPs for ${esc(i.client)}</h1>
-  <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Tap <b>Open the RFP</b> for the details, the documents, the buyer and a link to the agency&rsquo;s own notice. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: the scan learns from every tap.</p>
+  <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Each title opens the RFP itself. <b>For Granted overview</b> gives the details, the documents and the buyer in one place. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: the scan learns from every tap.</p>
   ${top ? `<h2 style="font-size:17px;margin:22px 0 6px">Top actions</h2><ol style="padding-left:20px;margin:0;font-size:14px">${top}</ol>` : ""}
   ${section("Best fits", "Pass every rule we can check and fit what you sell.", p.best.map(r => rowHtml(r, i, false)).join(""))}
   ${section("Wide net", "Stretches you asked to see: partial fits, smaller or unstated budgets, or a gate to check.", p.wide.map(r => rowHtml(r, i, true)).join(""))}
@@ -152,7 +157,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   <p style="margin-top:28px;font-size:13px;color:#444"><a href="${esc(i.portalUrl)}" style="color:#1f4d2e;font-weight:600">Log into the For Granted Portal</a> to see more detail, every result and your RFP settings.</p>
   <p style="margin-top:8px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
 </div></body></html>`;
-  const textRow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}\n  ${dueLine(r, i.today)}${i.view ? `\n  Open the RFP: ${i.view(r.noticeId)}` : ""}${r.url ? `\n  Agency's notice: ${r.url}` : ""}${r.rationale ? `\n  ${r.rationale}` : ""}\n  Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  Not for us: ${i.link(r.noticeId, "not_for_us")}`;
+  const textRow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}\n  ${dueLine(r, i.today)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${r.rationale}` : ""}\n  Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  Not for us: ${i.link(r.noticeId, "not_for_us")}`;
   const text = [
     `Government RFPs for ${i.client}, ${date}`,
     p.top.length ? `TOP ACTIONS\n${p.top.map((r, k) => `${k + 1}. ${r.agency ?? r.title}: ${actionLine(r.action)}. ${dueLine(r, i.today)}.`).join("\n")}` : "",

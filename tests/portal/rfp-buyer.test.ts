@@ -185,12 +185,16 @@ describe("the email", () => {
     view: (n: string) => `https://portal.example/api/rfp/view?t=${n}`, portalUrl: "https://portal.example",
   };
   const r = renderEmail(input, planEmail(input));
-  it("gives every row an Open the RFP button to the private page, and names the agency's site", () => {
+  it("links the title to the RFP itself and gives four buttons: source, overview, Worth a look, Not for us (D5)", () => {
+    const src = "https://procurement.opengov.com/portal/clevelandoh/projects/318077";
+    expect(r.html).toMatch(new RegExp(`font-weight:600"><a href="${src.replace(/[./]/g, "\\$&")}"`));
+    const order = [">Open the RFP source</a>", ">For Granted overview</a>", ">Worth a look</a>", ">Not for us</a>"].map(b => r.html.indexOf(b));
+    expect(order.every(k => k > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(r.html).toContain(`<a href="https://portal.example/api/rfp/view?t=${N}"`);
-    expect(r.html).toContain(">Open the RFP</a>");
-    expect(r.html).toContain("Agency&rsquo;s own notice: <a href=\"https://procurement.opengov.com/portal/clevelandoh/projects/318077\"");
     expect(r.html).toContain("OpenGov needs a free vendor account for the documents.");
-    expect(r.text).toContain(`Open the RFP: https://portal.example/api/rfp/view?t=${N}`);
+    expect(r.text).toContain(`Open the RFP source: ${src}`);
+    expect(r.text).toContain(`For Granted overview: https://portal.example/api/rfp/view?t=${N}`);
   });
   it("ends with the line to log into the portal", () => {
     expect(r.html).toContain("Log into the For Granted Portal</a> to see more detail");
