@@ -9,7 +9,7 @@ import { feedbackSecret } from "./rfp-feedback";
 import { getRfpProfile } from "./rfp-run";
 import { recipientsFor } from "@/lib/rfp-delivery";
 import { planEmail, renderEmail, isEmpty, publicNoticeUrl, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
-import { signFeedback } from "@/lib/rfp-token";
+import { signFeedback, signView } from "@/lib/rfp-token";
 
 const RESEND_KEY = process.env.RESEND_API_KEY;
 /** Only notices whose source allows showing them to a client (0093). */
@@ -95,6 +95,9 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
     client, today: now, lastSentAt, rows, watches: await gatherWatches(tenantId), portalUrl: APP_URL,
     link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") =>
       `${APP_URL}/api/rfp/feedback?t=${encodeURIComponent(signFeedback(secret, { tenantId, noticeId, verdict, emailId: who.kind === "preview" ? null : emailId }, now))}`,
+    // Patch D3: the private RFP page, signed for this client and notice.
+    view: (noticeId: string) =>
+      `${APP_URL}/api/rfp/view?t=${encodeURIComponent(signView(secret, { tenantId, noticeId, emailId: who.kind === "preview" ? null : emailId }, now))}`,
   };
   const plan = planEmail(input);
   if (isEmpty(plan)) {

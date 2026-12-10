@@ -19,6 +19,7 @@ import AdminCuratedLists from "@/components/AdminCuratedLists";
 import AdminSignals from "@/components/AdminSignals";
 import { listSources, recentSignals, heldSignals, sourceScorecards } from "@/lib/server/signals";
 import { sourceHealth, awaitingApproval } from "@/lib/signals";
+import { countPendingBuyerFacts } from "@/lib/server/rfp-buyer";
 
 export default async function ReviewQueuesPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const session = await getSession();
@@ -38,6 +39,8 @@ export default async function ReviewQueuesPage({ searchParams }: { searchParams:
   // counts what needs a person now; a source's entry that no client is
   // waiting on is in the queue and not in the count.
   const demand = await getQueueDemand(queue).catch(() => ({}));
+  // Patch D3: proposed Buyer Profile facts waiting for a decision (0 before migration 0110).
+  const buyerPending = await countPendingBuyerFacts();
   const sourcesNeed = (sources ?? []).filter(s => {
     const h = sourceHealth(s).state;
     return h === "failing" || h === "quiet" || awaitingApproval(s);
@@ -49,6 +52,7 @@ export default async function ReviewQueuesPage({ searchParams }: { searchParams:
       { key: "ground-truth", href: "/admin/reviews?tab=ground-truth", label: "Ground Truth", badge: needsReviewNow(queue, demand) },
       { key: "requests", href: "/admin/reviews?tab=requests", label: "Client requests", badge: reqOpen },
       { key: "sources", href: "/admin/reviews?tab=sources", label: "Sources", badge: sourcesNeed },
+      { key: "buyers", href: "/admin/buyers", label: "Buyer Profiles", badge: buyerPending },
     ]} />
   );
 

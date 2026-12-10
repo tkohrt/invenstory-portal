@@ -12,6 +12,7 @@
 // Every opportunity row carries Worth a look and Not for us.
 //
 // Everything from a notice is text the portal did not write: escaped here.
+import { portalOf } from "./rfp-buyer";
 
 export interface EmailRow {
   noticeId: string; title: string; agency: string | null;
@@ -28,6 +29,8 @@ export interface EmailInput {
   client: string; today: Date; lastSentAt: string | null;
   rows: EmailRow[]; watches: EmailWatch[];
   link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") => string;
+  /** Patch D3: the private RFP page for one notice (no sign-in). Absent in older callers: the title then links to the agency. */
+  view?: (noticeId: string) => string;
   portalUrl: string;
 }
 export interface EmailPlan {
@@ -102,16 +105,21 @@ function rowHtml(r: EmailRow, i: EmailInput, stretch: boolean): string {
     r.statedValue ? `Stated value about ${money(r.statedValue)}` : null,
     r.scoutNote ? esc(r.scoutNote) : null,
   ].filter(Boolean).map(f => `<div style="color:#7a5b00;font-size:12px;margin-top:3px">${f}</div>`).join("");
+  const view = i.view ? i.view(r.noticeId) : null;
+  const portal = portalOf(url);
+  const titleHref = view ?? url;
   return `<tr><td style="padding:12px 0;border-top:1px solid #e6e6e6">
-    <div style="font-size:15px;font-weight:600">${url ? `<a href="${esc(url)}" style="color:#1f4d2e">${esc(r.title)}</a>` : esc(r.title)}${stretch ? ` <span style="font-size:11px;color:#777;font-weight:400">(stretch)</span>` : ""}</div>
+    <div style="font-size:15px;font-weight:600">${titleHref ? `<a href="${esc(titleHref)}" style="color:#1f4d2e">${esc(r.title)}</a>` : esc(r.title)}${stretch ? ` <span style="font-size:11px;color:#777;font-weight:400">(stretch)</span>` : ""}</div>
     <div style="font-size:13px;color:#333;margin-top:2px">${esc(buyer)}</div>
     <div style="font-size:13px;margin-top:2px"><b>${esc(dueLine(r, i.today))}</b>${r.solicitation ? ` · ${esc(r.solicitation)}` : ""}${r.fit ? ` · Fit ${esc(r.fit)}` : ""}</div>
     ${why ? `<div style="font-size:13px;margin-top:6px">${why}${quote}</div>` : ""}
     ${flags}
     <div style="margin-top:9px">
-      <a href="${esc(i.link(r.noticeId, "worth_a_look"))}" style="${BTN};background:#1f4d2e;color:#fff">Worth a look</a>
+      ${view ? `<a href="${esc(view)}" style="${BTN};background:#1f4d2e;color:#fff">Open the RFP</a>` : ""}
+      <a href="${esc(i.link(r.noticeId, "worth_a_look"))}" style="${BTN};background:${view ? "#e3ece5" : "#1f4d2e"};color:${view ? "#1f4d2e" : "#fff"}">Worth a look</a>
       <a href="${esc(i.link(r.noticeId, "not_for_us"))}" style="${BTN};background:#f1f1f1;color:#333">Not for us</a>
     </div>
+    ${url ? `<div style="font-size:12px;color:#666;margin-top:6px">Agency&rsquo;s own notice: <a href="${esc(url)}" style="color:#1f4d2e">${esc(portal.site ?? "open it")}</a>${portal.loginNote && portal.platform !== "SAM.gov" ? `. ${esc(portal.platform ?? "")} needs a free vendor account for the documents.` : ""}</div>` : ""}
   </td></tr>`;
 }
 const section = (title: string, sub: string, body: string) => body ? `
@@ -128,15 +136,16 @@ export function renderEmail(i: EmailInput, p: EmailPlan): RenderedEmail {
 <div style="max-width:640px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;color:#1d1d1d">
   <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
   <h1 style="font-size:21px;margin:6px 0 4px">Government RFPs for ${esc(i.client)}</h1>
-  <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Each title links to the issuing agency&rsquo;s own notice. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: the scan learns from every tap.</p>
+  <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Tap <b>Open the RFP</b> for the details, the documents, the buyer and a link to the agency&rsquo;s own notice. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: the scan learns from every tap.</p>
   ${top ? `<h2 style="font-size:17px;margin:22px 0 6px">Top actions</h2><ol style="padding-left:20px;margin:0;font-size:14px">${top}</ol>` : ""}
   ${section("Best fits", "Pass every rule we can check and fit what you sell.", p.best.map(r => rowHtml(r, i, false)).join(""))}
   ${section("Wide net", "Stretches you asked to see: partial fits, smaller or unstated budgets, or a gate to check.", p.wide.map(r => rowHtml(r, i, true)).join(""))}
   ${section("Due within 14 days", "Already sent to you, still open.", p.due.map(r => rowHtml(r, i, false)).join(""))}
   ${section("Early warning", "Contracts likely to come up for bid in the next 60 days, from seven months of watching.", early)}
-  <p style="margin-top:28px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
+  <p style="margin-top:28px;font-size:13px;color:#444"><a href="${esc(i.portalUrl)}" style="color:#1f4d2e;font-weight:600">Log into the For Granted Portal</a> to see more detail, every result and your RFP settings.</p>
+  <p style="margin-top:8px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
 </div></body></html>`;
-  const textRow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}\n  ${dueLine(r, i.today)}${r.url ? `\n  ${r.url}` : ""}${r.rationale ? `\n  ${r.rationale}` : ""}\n  Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  Not for us: ${i.link(r.noticeId, "not_for_us")}`;
+  const textRow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}\n  ${dueLine(r, i.today)}${i.view ? `\n  Open the RFP: ${i.view(r.noticeId)}` : ""}${r.url ? `\n  Agency's notice: ${r.url}` : ""}${r.rationale ? `\n  ${r.rationale}` : ""}\n  Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  Not for us: ${i.link(r.noticeId, "not_for_us")}`;
   const text = [
     `Government RFPs for ${i.client}, ${date}`,
     p.top.length ? `TOP ACTIONS\n${p.top.map((r, k) => `${k + 1}. ${r.agency ?? r.title}: ${actionLine(r.action)}. ${dueLine(r, i.today)}.`).join("\n")}` : "",
@@ -144,6 +153,7 @@ export function renderEmail(i: EmailInput, p: EmailPlan): RenderedEmail {
     p.wide.length ? `WIDE NET (stretches)\n${p.wide.map(textRow).join("\n")}` : "",
     p.due.length ? `DUE WITHIN 14 DAYS\n${p.due.map(textRow).join("\n")}` : "",
     p.early.length ? `EARLY WARNING\n${p.early.map(w => `- ${w.org}${w.item ? `: ${w.item}` : ""}, around ${w.opens}`).join("\n")}` : "",
+    `Log into the For Granted Portal to see more detail: ${i.portalUrl}`,
   ].filter(Boolean).join("\n\n");
   const noticeIds = [...new Set([...p.best, ...p.wide, ...p.due].map(r => r.noticeId))];
   return { subject, html, text, noticeIds, counts };
