@@ -3,6 +3,7 @@
 // notice or a note escaped. Tested in tests/portal/rfp-page.test.ts; the
 // routes are app/api/rfp/view and app/api/rfp/buyer.
 import { esc } from "./rfp-email";
+import { displayAgency, displayTitle } from "./display-name";
 import { BUYER_FIELD_LABEL, creditLine, type BuyerField, type FactOrigin } from "./rfp-buyer";
 
 export interface PageFact { field: BuyerField; value: string; origin: FactOrigin; source_url: string | null; as_of: string | null }
@@ -91,7 +92,9 @@ function notesHtml(notes: PageNote[]): string {
 /** The fit reason is written about "the client"; on the client's own page it speaks to them. */
 export const toYou = (s: string) => s.replace(/\bThe client's\b/g, "Your").replace(/\bthe client's\b/g, "your").replace(/\bThe client\b/g, "You").replace(/\bthe client\b/g, "you");
 
-export function renderRfpPage(v: RfpView, links: PageLinks): string {
+export function renderRfpPage(view: RfpView, links: PageLinks): string {
+  // Patch D4: SAM's capitals and back-to-front names read normally.
+  const v: RfpView = { ...view, buyerName: displayAgency(view.buyerName), notice: { ...view.notice, title: displayTitle(view.notice.title), agency: displayAgency(view.notice.agency), office: displayAgency(view.notice.office) } };
   const n = v.notice, r = v.result;
   const agencyUrl = safeUrl(n.url);
   const site = v.portal.site;
@@ -134,7 +137,9 @@ ${notesHtml(v.notes)}
 
 export interface BuyerView { client: string; name: string; website: string | null; procurementUrl: string | null; facts: PageFact[]; notes: PageNote[]; open: PageNotice[]; past: PageNotice[] }
 
-export function renderBuyerPage(v: BuyerView, links: { back: string; portal: string }): string {
+export function renderBuyerPage(view: BuyerView, links: { back: string; portal: string }): string {
+  const readable = (x: PageNotice): PageNotice => ({ ...x, title: displayTitle(x.title) });
+  const v: BuyerView = { ...view, name: displayAgency(view.name) ?? view.name, open: view.open.map(readable), past: view.past.map(readable) };
   const list = (rows: PageNotice[], empty: string) => rows.length
     ? `<ul>${rows.map(r => {
       const u = safeUrl(r.url ? r.url.replace(/^https:\/\/sam\.gov\/workspace\/contract\/opp\//, "https://sam.gov/opp/") : null);

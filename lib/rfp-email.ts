@@ -4,7 +4,7 @@
 // in, in what order, and how it reads.
 //
 // Sections, in the plan's order (section 7, "The daily email"):
-//   Top 3 actions      a named organization, the action, the deadline
+//   Top 3 actions      only when the edition has more than five opportunities (D4)
 //   Best fits          net = best, new since the last edition
 //   Wide net           net = wide, new since the last edition, labelled stretches
 //   Due within 14 days already sent, not turned down, closing soon
@@ -13,6 +13,7 @@
 //
 // Everything from a notice is text the portal did not write: escaped here.
 import { portalOf } from "./rfp-buyer";
+import { displayAgency, displayTitle } from "./display-name";
 
 export interface EmailRow {
   noticeId: string; title: string; agency: string | null;
@@ -39,7 +40,7 @@ export interface EmailPlan {
 }
 export interface RenderedEmail { subject: string; html: string; text: string; noticeIds: string[]; counts: Record<string, number> }
 
-export const DUE_DAYS = 14, EARLY_DAYS = 60, MAX_PER_SECTION = 25;
+export const DUE_DAYS = 14, EARLY_DAYS = 60, MAX_PER_SECTION = 25, TOP_ACTIONS_MIN = 5;
 const DAY = 86_400_000;
 
 const dueMs = (r: EmailRow) => r.dueAt ? Date.parse(r.dueAt) : Number.POSITIVE_INFINITY;
@@ -56,7 +57,10 @@ export function planEmail(i: EmailInput): EmailPlan {
   const wide = fresh.filter(r => r.net === "wide").sort(bySoonest).slice(0, MAX_PER_SECTION);
   const freshIds = new Set(fresh.map(r => r.noticeId));
   const due = live.filter(r => !freshIds.has(r.noticeId) && dueMs(r) - now <= DUE_DAYS * DAY).sort(bySoonest).slice(0, MAX_PER_SECTION);
-  const top = [...best, ...wide.filter(r => r.fit === "High" || r.fit === "Medium"), ...due]
+  // Patch D4: Top actions only earns its place on a busy edition. With five
+  // or fewer opportunities it repeated Best fits word for word, so it is left out.
+  const busy = best.length + wide.length + due.length > TOP_ACTIONS_MIN;
+  const top = !busy ? [] : [...best, ...wide.filter(r => r.fit === "High" || r.fit === "Medium"), ...due]
     .filter((r, k, a) => r.dueAt && a.findIndex(x => x.noticeId === r.noticeId) === k).sort(bySoonest).slice(0, 3);
   const early = i.watches
     .map(w => ({ ...w, opens: dayOf(w.nextWindow) ?? "" }))
@@ -126,7 +130,10 @@ const section = (title: string, sub: string, body: string) => body ? `
   <h2 style="font-size:17px;margin:26px 0 2px">${title}</h2><p style="margin:0 0 4px;color:#666;font-size:13px">${sub}</p>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${body}</table>` : "";
 
-export function renderEmail(i: EmailInput, p: EmailPlan): RenderedEmail {
+export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
+  // Patch D4: SAM's capitals and back-to-front agency names read normally.
+  const readable = (r: EmailRow): EmailRow => ({ ...r, title: displayTitle(r.title), agency: displayAgency(r.agency) });
+  const p: EmailPlan = { ...plan, top: plan.top.map(readable), best: plan.best.map(readable), wide: plan.wide.map(readable), due: plan.due.map(readable) };
   const date = longDate(i.today);
   const counts = { best: p.best.length, wide: p.wide.length, due: p.due.length, early: p.early.length };
   const subject = `RFPs for ${i.client}, ${date}: ${counts.best} best fit${counts.best === 1 ? "" : "s"}, ${counts.wide} on the wide net`;

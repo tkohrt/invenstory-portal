@@ -24,7 +24,7 @@ describe("planEmail", () => {
     expect(p.best.map(r => r.noticeId)).toEqual(["a", "b"]);
     expect(p.wide.map(r => r.noticeId)).toEqual(["c"]);
     expect(p.due.map(r => r.noticeId)).toEqual(["old-soon"]);
-    expect(p.top.map(r => r.noticeId)).toEqual(["old-soon", "a", "b"]);
+    expect(p.top).toEqual([]); // D4: four opportunities is not a busy edition
     expect(p.monday).toBe(true);
   });
   it("leaves out what was turned down, has no link, is past due or is not shown", () => {
