@@ -61,6 +61,8 @@ export async function POST(req: Request) {
           void updateJob(tenantId, jobId, { done: 0, total: 1, detail });
           void recordEvent(tenantId, jobId, { kind: "progress", text: detail });
         }));
+      // Patch D2: a search that never ran is a failure the page shows, not "0 kept".
+      if (r.searchDown) { await failJob(tenantId, jobId, r.note ?? "Web search failed, so nothing was searched."); return; }
       await finishJob(tenantId, jobId, { runId: id, remaining: r.remaining, found: r.found, proposed: r.proposed },
         `${r.found} kept, ${r.proposed} new for Ground Truth review.`
         + (r.note ? ` ${r.note}` : "")

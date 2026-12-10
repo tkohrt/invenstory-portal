@@ -7,6 +7,7 @@
 // signals runs. Vercel calls this with "Authorization: Bearer <CRON_SECRET>".
 import { NextResponse } from "next/server";
 import { runDiscovery } from "@/lib/server/rfp-discovery";
+import { checkWebSearch } from "@/lib/server/service-health";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -22,6 +23,11 @@ export async function GET(req: Request) {
   }
   const budget = { calls: MAX_CALLS, stopAt: Date.now() + STOP_AFTER_MS };
   try {
+    // Patch D2: a canary search first, so an outage is reported within a day even when nothing is due.
+    const canary = await checkWebSearch("the weekday canary").catch(() => null);
+    if (canary && canary.configured && !canary.ok) {
+      return NextResponse.json({ ok: false, searchDown: true, why: canary.why, note: "Web search is failing; nothing was searched. For Granted has been alerted." });
+    }
     const r = await runDiscovery(budget);
     return NextResponse.json({
       ok: true, clients: r.clients, callsLeft: budget.calls,

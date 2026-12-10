@@ -51,6 +51,24 @@ export default function BedrockCheckView({ initial }: { initial: BedrockCheck })
 
       <div className="section-label">Converse probe (runtime)</div>
       <pre className="bx-pre">{JSON.stringify(data.probe, null, 2)}</pre>
+
+      <div className="section-label">Web search (AgentCore gateway)</div>
+      {data.webSearch ? (
+        <>
+          <div className={`bx-verdict ${data.webSearch.ok ? "ok" : "bad"}`}>
+            <div className="bx-layer">{data.webSearch.ok ? "✓ Working" : "Failing"}</div>
+            <p>{data.webSearch.ok
+              ? `A test search answered with ${data.webSearch.results} result${data.webSearch.results === 1 ? "" : "s"}.`
+              : `${data.webSearch.why} RFP discovery, lead tracing and grant Search the web find nothing until this is fixed. If the reason names a protocol version, set AGENTCORE_MCP_VERSION in Vercel to the version it supports.`}</p>
+          </div>
+          <table className="bx-table"><tbody>
+            <tr><td>Protocol version sent</td><td>{data.webSearch.protocol}</td></tr>
+            {data.webSearch.log.map((l, i) => (
+              <tr key={i}><td>{l.action === "web_search_down" ? "Alert: down" : "Alert: back"}</td><td>{new Date(l.created_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td></tr>
+            ))}
+          </tbody></table>
+        </>
+      ) : <p className="ov-muted">The web search check did not run.</p>}
     </div>
   );
 }

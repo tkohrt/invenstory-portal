@@ -115,3 +115,27 @@ export function parseRpcBody(body: string, contentType: string | null): unknown 
   }
   try { return JSON.parse(body); } catch { return null; }
 }
+
+/**
+ * The newest MCP protocol version a gateway says it supports, from its
+ * "Unsupported protocol version" refusal (patch D2), so a version change on
+ * the gateway's side heals on the next request instead of silently stopping
+ * every search, as it did until 9 December 2026. Null for any other answer.
+ */
+export function supportedVersionFrom(body: string): string | null {
+  let o: { error?: { message?: unknown; data?: { supported?: unknown } } } | null = null;
+  try { o = JSON.parse(body); } catch { return null; }
+  const msg = String(o?.error?.message ?? "");
+  if (!/protocol version/i.test(msg)) return null;
+  const list = Array.isArray(o?.error?.data?.supported) ? (o!.error!.data!.supported as unknown[]) : [];
+  const versions = list.map(String).filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v)).sort();
+  return versions.length ? versions[versions.length - 1]! : null;
+}
+
+/** A failure reason short and plain enough for an admin card, an alert and a log line. */
+export function shortFailure(status: number | null, body: string): string {
+  let msg = "";
+  try { msg = String((JSON.parse(body) as { error?: { message?: unknown }; message?: unknown })?.error?.message ?? (JSON.parse(body) as { message?: unknown }).message ?? ""); } catch { msg = ""; }
+  const text = (msg || body).replace(/\s+/g, " ").trim().slice(0, 160);
+  return status ? `HTTP ${status}${text ? `: ${text}` : ""}` : (text || "no answer");
+}

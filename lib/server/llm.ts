@@ -11,6 +11,7 @@ import { ConverseCommand, type ContentBlock, type Message, type Tool } from "@aw
 import { bedrockRuntime, bedrockConfigured, CHAT_MODEL_ID } from "./bedrock";
 import { recordAiUsage } from "./ai-usage";
 import { agentcoreConfigured, agentcoreSearch } from "./agentcore";
+import { reportSearchHealth } from "./service-health";
 import { WEB_SEARCH_MICROS } from "@/lib/ai-pricing";
 import { resultsForModel, toSources, type WebResult } from "@/lib/web-search-results";
 import type { WebSource } from "@/lib/web-discovery";
@@ -81,6 +82,14 @@ export interface WebSearchResult {
   /** Every result page the searches returned. */
   sources: WebSource[];
   searches: number;
+  /** Patch D2: how many of those searches failed, and the last reason. */
+  failed: number;
+  why: string | null;
+  /**
+   * Patch D2: every search the call tried failed, so "nothing found" would be
+   * a lie. Callers say the search failed and mark nothing as searched.
+   */
+  searchDown: boolean;
 }
 
 export interface WebSearchOpts extends ChatOpts {
@@ -88,6 +97,8 @@ export interface WebSearchOpts extends ChatOpts {
   maxUses: number;
   /** Stop asking for more after this long, so a route stays inside its limit. */
   budgetMs?: number;
+  /** Patch D2: where the call came from, for the "web search is down" alert. */
+  where?: string;
 }
 
 /** Can this deployment search the web? Bedrock for the model, AgentCore for the search. */
@@ -114,7 +125,8 @@ export async function webSearchComplete(input: WebSearchOpts): Promise<WebSearch
   const started = Date.now();
   const messages: Message[] = [{ role: "user", content: [{ text: input.user }] }];
   const found: WebResult[] = [];
-  let searches = 0, inTok = 0, outTok = 0;
+  let searches = 0, inTok = 0, outTok = 0, failed = 0;
+  let why: string | null = null;
   let text = "";
   try {
     // At most one turn per allowed search, plus one to answer.
@@ -143,6 +155,7 @@ export async function webSearchComplete(input: WebSearchOpts): Promise<WebSearch
         }
         searches++;
         const r = await agentcoreSearch(query);
+        if (!r.ok) { failed++; why = r.why ?? why; }
         found.push(...r.results);
         replies.push({ toolResult: {
           toolUseId: call.toolUseId,
@@ -153,7 +166,9 @@ export async function webSearchComplete(input: WebSearchOpts): Promise<WebSearch
       messages.push({ role: "user", content: replies });
     }
     await recordAiUsage(`bedrock:${CHAT_MODEL_ID}`, inTok, outTok, searches * WEB_SEARCH_MICROS);
-    return { text, sources: toSources(found), searches };
+    const searchDown = searches > 0 && failed === searches;
+    if (searches > 0) await reportSearchHealth(!searchDown, why, input.where);
+    return { text, sources: toSources(found), searches, failed, why, searchDown };
   } catch (e) {
     console.error("[web-search] failed", e instanceof Error ? e.message : e);
     if (inTok || outTok) await recordAiUsage(`bedrock:${CHAT_MODEL_ID}`, inTok, outTok, searches * WEB_SEARCH_MICROS).catch(() => {});

@@ -37,7 +37,7 @@ export interface SlotResult {
   key: string; ok: boolean; note: string | null; searches: number; pagesRead: number;
   kept: number; filed: number; leads: number; sourcesProposed: number;
 }
-export interface TraceResult { tried: number; found: number; notFound: number; filed: number; sourcesProposed: number }
+export interface TraceResult { tried: number; found: number; notFound: number; filed: number; sourcesProposed: number; searchDown?: boolean }
 
 const SLOT_COLS = "key, position, kind, label, question, active, origin, last_run_at, runs, kept, filed, last_note";
 
@@ -91,12 +91,14 @@ const spend = (b: DiscoveryBudget, n = 1) => { if (b.calls < n || Date.now() > b
 /** Search one rotation slot for one client and file what holds up. */
 export async function runSlot(tenantId: string, slot: RotationSlot, budget: DiscoveryBudget, trigger: "cron" | "admin"): Promise<SlotResult> {
   const out: SlotResult = { key: slot.key, ok: false, note: null, searches: 0, pagesRead: 0, kept: 0, filed: 0, leads: 0, sourcesProposed: 0 };
-  const finishSlot = async (runId: string | null, detail: unknown[]) => {
+  const finishSlot = async (runId: string | null, detail: unknown[], advance = true) => {
     const now = new Date().toISOString();
     if (runId) await db.from("rfp_discovery_run").update({
       finished_at: now, searches: out.searches, pages_read: out.pagesRead, kept: out.kept, filed: out.filed,
       leads: out.leads, sources_proposed: out.sourcesProposed, note: out.note, detail: detail.slice(0, 30),
     }).eq("tenant_id", tenantId).eq("id", runId);
+    // Patch D2: a search that never ran does not count as the angle's turn; it comes round again.
+    if (!advance) { await db.from("rfp_rotation").update({ last_note: out.note, updated_at: now }).eq("tenant_id", tenantId).eq("key", slot.key); return out; }
     await db.from("rfp_rotation").update({
       last_run_at: now, runs: slot.runs + 1, kept: slot.kept + out.kept, filed: slot.filed + out.filed + out.leads,
       last_note: out.note, updated_at: now,
@@ -115,10 +117,14 @@ export async function runSlot(tenantId: string, slot: RotationSlot, budget: Disc
 
   const res = await withAiUsage({ tenantId, userId: null, actor: "system", feature: "rfp_discovery" }, () => webSearchComplete({
     system: DISCOVER_RFP_SYSTEM, user: discoverRfpUser(slot.question, discoveryFacts(prof.profile, today), today),
-    maxTokens: 3000, temperature: 0, maxUses: SEARCHES_PER_SLOT, budgetMs: 45_000,
+    maxTokens: 3000, temperature: 0, maxUses: SEARCHES_PER_SLOT, budgetMs: 45_000, where: "RFP web discovery",
   }));
-  if (!res) { out.note = "The web search did not answer. The slot comes round again."; return finishSlot(runId, detail); }
+  if (!res) { out.note = "The model call failed, so nothing was searched. The angle comes round again."; return finishSlot(runId, detail, false); }
   out.searches = res.searches;
+  if (res.searchDown) {
+    out.note = `Web search failed (${res.why ?? "no reason given"}), so nothing was searched. The angle comes round again; For Granted has been alerted.`;
+    return finishSlot(runId, detail, false);
+  }
   const raw = parseRfpLeads(res.text);
   if (!raw) { out.note = "The search's answer could not be read."; return finishSlot(runId, detail); }
   const sourceUrls = res.sources.map(s => s.url);
@@ -201,8 +207,9 @@ export async function traceLeads(budget: DiscoveryBudget, limit = MAX_TRACES_PER
   if (!webSearchAvailable() || !generationConfigured()) return out;
   const leads = await untracedLeads(limit);
   const today = new Date().toISOString().slice(0, 10);
+  let halted = false;
   await pool(leads, 4, async (t) => {
-    if (!spend(budget, 2)) return;
+    if (halted || !spend(budget, 2)) return;
     out.tried++;
     const prior = (t.raw?.trace ?? {}) as { attempts?: number };
     const attempts = (prior.attempts ?? 0) + 1;
@@ -216,9 +223,10 @@ export async function traceLeads(budget: DiscoveryBudget, limit = MAX_TRACES_PER
     const res = await withAiUsage({ tenantId: null, userId: null, actor: "system", feature: "rfp_trace" }, () => webSearchComplete({
       system: TRACE_SYSTEM,
       user: traceUser({ title: t.title, agency: t.agency, number: t.solicitation_number, due_at: t.due_at, description: t.description, url: t.description_url }, today),
-      maxTokens: 800, temperature: 0, maxUses: SEARCHES_PER_SLOT, budgetMs: 45_000,
+      maxTokens: 800, temperature: 0, maxUses: SEARCHES_PER_SLOT, budgetMs: 45_000, where: "tracing aggregator leads",
     }));
-    if (!res) { budget.calls += 1; await mark({ status: "no_answer" }); out.notFound++; return; }
+    // Patch D2: when search itself is down, the lead is left untouched (no attempt spent) and the pass stops.
+    if (!res || res.searchDown) { budget.calls += 1; out.searchDown = out.searchDown || !!res?.searchDown; if (res?.searchDown) halted = true; out.tried--; return; }
     const g = groundTrace(res.text, res.sources.map(s => s.url));
     if (g.board && await proposeBoard(g.board, `${t.agency ?? hostOf(g.board) ?? "Agency"} bids`, `Found tracing an aggregator lead, ${today}.`)) out.sourcesProposed++;
     if (!g.url) { budget.calls += 1; await mark({ status: "not_found" }); out.notFound++; return; }

@@ -88,7 +88,7 @@ async function propose(l: Lead, tenantId: string, userId: string | null, topics:
 export async function runDiscoveryPass(
   tenantId: string, runId: string, orgName: string, userId: string | null,
   onProgress?: (detail: string) => void,
-): Promise<{ found: number; proposed: number; remaining: number; note: string | null }> {
+): Promise<{ found: number; proposed: number; remaining: number; note: string | null; searchDown?: boolean }> {
   const run = await getDiscoveryRun(tenantId, runId);
   if (!run) throw new Error("That web search was not found.");
   const angle = run.angles.find(a => !run.done.includes(a.key));
@@ -114,8 +114,19 @@ export async function runDiscoveryPass(
   const res = await webSearchComplete({
     system: DISCOVER_SYSTEM,
     user: discoverUser(angle, clientFacts(p, orgName, profileLines), today),
-    maxTokens: 3000, temperature: 0.2, maxUses: SEARCHES_PER_ANGLE, budgetMs: 45_000,
+    maxTokens: 3000, temperature: 0.2, maxUses: SEARCHES_PER_ANGLE, budgetMs: 45_000, where: "grant Search the web",
   });
+
+  // Patch D2: when every search failed, say so and stop the run, instead of
+  // recording "0 found" for each angle in turn. Nothing is marked as searched.
+  if (res?.searchDown) {
+    const note = `Web search failed (${res.why ?? "no reason given"}), so nothing was searched. Try again later; For Granted has been alerted.`;
+    await db.from("discovery_run").update({
+      note, searches: run.searches + res.searches, finished_at: new Date().toISOString(),
+    }).eq("tenant_id", tenantId).eq("id", runId);
+    onProgress?.(note);
+    return { found: 0, proposed: 0, remaining: 0, note, searchDown: true };
+  }
 
   const done = [...run.done, angle.key];
   const remaining = run.angles.filter(a => !done.includes(a.key)).length;

@@ -316,3 +316,11 @@ Migration 0109 (additive, re-runnable). Plan: sprint plan section 7.1 and the pa
 - **Admin:** the client's admin page shows **RFP web discovery** (`components/RfpDiscoveryCard.tsx`: angles a weekday, the rotation with Search now, Edit, Switch off, Remove, Add an angle, the last searches, the leads lane's counts and Trace leads now; actions in `lib/server/rfp-discovery-actions.ts`, audit-logged) and **Coverage against the RFP Scout** (`components/RfpCoverageCard.tsx`).
 - **Untested live from the sandbox:** the first real search and trace are the test. Every web search is metered at 0.7 cents on top of tokens.
 
+## Web search failures are loud (patch D2, 9 December 2026)
+
+On 9 December the AgentCore gateway stopped accepting requests without an MCP protocol version (it assumed 2025-03-26 and refused), and every web search failed while the portal reported "0 found". D1 names 2025-11-25 on every request (`AGENTCORE_MCP_VERSION` overrides). D2 makes the next such failure loud:
+- **Self-healing version** (`lib/server/agentcore.ts`): a refusal naming supported versions (`supportedVersionFrom`, `lib/web-search-results.ts`) is retried once with the newest, kept for the warm instance, with a log line saying to set `AGENTCORE_MCP_VERSION`.
+- **Reasons travel up:** `agentcoreSearch` returns `why`; `webSearchComplete` returns `failed`, `why` and `searchDown` (every search the call tried failed). Callers never show `searchDown` as "nothing found": RFP discovery records the failure and does not advance the angle; the trace pass leaves the lead untouched (no attempt spent) and stops; grant Search the web fails its job with the reason and ends the run.
+- **Alerts** (`lib/server/service-health.ts`): `reportSearchHealth` runs after every search call. The first failure on a day emails info@forgranted.com, posts to Slack and opens an inbox item (kind `service`); the first success after that says it is back. Once a day each, recorded in `audit_log` (`web_search_down`, `web_search_back`, tenant null).
+- **Canary:** `/api/cron/rfp-discover` runs one test search first (`checkWebSearch`); if it fails, the run stops and the alert goes. The system check page (`/admin/bedrock`) shows a web search section with the version sent and recent alerts.
+

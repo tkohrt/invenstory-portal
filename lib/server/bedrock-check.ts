@@ -6,6 +6,7 @@ import { converseParams } from "@/lib/model-rules";
 import { ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import { GetFoundationModelAvailabilityCommand } from "@aws-sdk/client-bedrock";
 import { bedrockRuntime, bedrockControl, bedrockAuthMode, BEDROCK_REGION, CHAT_MODEL_ID } from "./bedrock";
+import { checkWebSearch, type WebSearchCheck } from "./service-health";
 
 // Strip an inference-profile prefix ("us." / "eu." / "apac." / "global.") to get
 // the base model id that the availability API expects.
@@ -17,6 +18,8 @@ export interface BedrockCheck {
   probe: { ok: boolean; errorName?: string; message?: string; httpStatus?: number };
   verdict: string;
   redLayer: "none" | "auth" | "model_access" | "model_id" | "quota" | "unknown";
+  /** Patch D2: one real web search through the AgentCore gateway. */
+  webSearch: WebSearchCheck | null;
 }
 
 function interpret(probe: BedrockCheck["probe"], av: Record<string, unknown>): { verdict: string; redLayer: BedrockCheck["redLayer"] } {
@@ -78,5 +81,6 @@ export async function runBedrockCheck(modelOverride?: string): Promise<BedrockCh
   }
 
   const { verdict, redLayer } = interpret(probe, ("error" in availability ? {} : availability));
-  return { config, availability, probe, verdict, redLayer };
+  const webSearch = await checkWebSearch().catch(() => null);
+  return { config, availability, probe, verdict, redLayer, webSearch };
 }
