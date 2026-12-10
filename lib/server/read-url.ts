@@ -85,18 +85,26 @@ export function pinnedLookup(address: string, family: number) {
  * (accept-encoding: identity) because this path decodes the raw bytes itself.
  * Exported for the connection test only; everything else goes through readUrl.
  */
-export function pinnedGet(hop: Hop, signal: AbortSignal): Promise<{ status: number; location: string | null; contentType: string; body: Uint8Array }> {
+// Patch D7: the reader's own name first; one retry as an ordinary browser
+// only when a site turns that away (401/403/429), for watched public pages.
+const OWN_HEADERS = {
+  "user-agent": "ForGrantedPortal/1.0 (grant application reader; +https://forgranted.com)",
+  accept: "text/html,application/pdf,text/plain;q=0.9,*/*;q=0.5",
+};
+const BROWSER_HEADERS = {
+  "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,application/json;q=0.8,*/*;q=0.7",
+  "accept-language": "en-US,en;q=0.9",
+};
+
+export function pinnedGet(hop: Hop, signal: AbortSignal, browser = false): Promise<{ status: number; location: string | null; contentType: string; body: Uint8Array }> {
   return new Promise((resolve, reject) => {
     const mod = hop.url.protocol === "https:" ? httpsRequest : httpRequest;
     const req = mod(hop.url, {
       method: "GET",
       signal,
       lookup: pinnedLookup(hop.address, hop.family) as never,
-      headers: {
-        "user-agent": "ForGrantedPortal/1.0 (grant application reader; +https://forgranted.com)",
-        accept: "text/html,application/pdf,text/plain;q=0.9,*/*;q=0.5",
-        "accept-encoding": "identity",
-      },
+      headers: { ...(browser ? BROWSER_HEADERS : OWN_HEADERS), "accept-encoding": "identity" },
     }, (res: IncomingMessage) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -126,14 +134,39 @@ export class Plain extends Error {}
 export interface Original { bytes: Uint8Array; mime: string; name: string }
 
 /** The checked, pinned fetch both readers share: every hop approved, redirects followed, failures said plainly. */
-async function fetchChecked(raw: string, instead: string): Promise<{ res: Awaited<ReturnType<typeof pinnedGet>>; url: URL }> {
+export interface FetchOpts { browserRetry?: boolean }
+async function fetchChecked(raw: string, instead: string, opts: FetchOpts = {}): Promise<{ res: Awaited<ReturnType<typeof pinnedGet>>; url: URL }> {
+  const first = await fetchOnce(raw, instead, false);
+  if (opts.browserRetry && [401, 403, 429].includes(first.res.status)) {
+    const again = await fetchOnce(raw, instead, true).catch(() => null);
+    if (again && again.res.status >= 200 && again.res.status < 300) return again;
+  }
+  return finish(first, instead);
+}
+
+/** The honest failure for a status: a real sign-in, a site that turned the reader away, or another error. */
+export function statusFailure(status: number, body: string, instead: string): string {
+  const lower = `${instead.charAt(0).toLowerCase()}${instead.slice(1)}`;
+  if (status === 401 || (status === 403 && looksLikeLoginWall(body, htmlToText(body)))) return `That page needs a sign-in. Open it yourself and ${lower}`;
+  if (status === 403 || status === 429) return `That site turned our reader away (status ${status}): usually bot protection, not a login. ${instead}`;
+  return `That page answered with an error (${status}). ${instead}`;
+}
+
+function finish(r: { res: Awaited<ReturnType<typeof pinnedGet>>; url: URL }, instead: string) {
+  if (r.res.status < 200 || r.res.status >= 300) {
+    throw new Plain(statusFailure(r.res.status, new TextDecoder("utf-8", { fatal: false }).decode(r.res.body.slice(0, 200_000)), instead));
+  }
+  return r;
+}
+
+async function fetchOnce(raw: string, instead: string, browser: boolean): Promise<{ res: Awaited<ReturnType<typeof pinnedGet>>; url: URL }> {
   const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   let at = await checkedHop(raw);
   const check = { url: at.url };
   let res: Awaited<ReturnType<typeof pinnedGet>>;
   for (let hop = 0; ; hop++) {
     try {
-      res = await pinnedGet(at, signal);
+      res = await pinnedGet(at, signal, browser);
     } catch (e) {
       if (e instanceof TooLarge) throw new Plain(`That file is too large to read from a link. ${instead}`);
       // Say which failure it was, and leave the real cause in the logs: until
@@ -149,11 +182,6 @@ async function fetchChecked(raw: string, instead: string): Promise<{ res: Awaite
     at = await checkedHop(new URL(res.location, at.url).toString());
     check.url = at.url;
   }
-  if (res.status < 200 || res.status >= 300) {
-    throw new Plain(res.status === 401 || res.status === 403
-      ? `That page needs a sign-in. Open it yourself and ${instead.charAt(0).toLowerCase()}${instead.slice(1)}`
-      : `That page answered with an error (${res.status}). ${instead}`);
-  }
   return { res, url: check.url };
 }
 
@@ -163,13 +191,19 @@ async function fetchChecked(raw: string, instead: string): Promise<{ res: Awaite
  * its anchors, which readUrl's plain text drops). Throws Plain when the
  * address is not a web page.
  */
-export async function readHtml(raw: string, instead: string): Promise<{ html: string; url: string }> {
-  const { res, url } = await fetchChecked(raw, instead);
+export async function readHtml(raw: string, instead: string, opts: FetchOpts = {}): Promise<{ html: string; url: string }> {
+  const { res, url } = await fetchChecked(raw, instead, opts);
   const body = new TextDecoder("utf-8", { fatal: false }).decode(res.body);
   if (!res.contentType.toLowerCase().includes("html") && !/<html|<body|<a\s/i.test(body.slice(0, 5000))) {
     throw new Plain(`That address is not a web page. ${instead}`);
   }
   return { html: body, url: url.href };
+}
+
+/** Patch D7: any text body (a feed, JSON), for the alternates a watched page falls back to. */
+export async function readRaw(raw: string, instead: string, opts: FetchOpts = {}): Promise<{ body: string; contentType: string; url: string }> {
+  const { res, url } = await fetchChecked(raw, instead, opts);
+  return { body: new TextDecoder("utf-8", { fatal: false }).decode(res.body), contentType: res.contentType.toLowerCase(), url: url.href };
 }
 
 /**

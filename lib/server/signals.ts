@@ -9,7 +9,8 @@ import "server-only";
 // proposals a person reviews. Nothing here acts on what a page or email says.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
-import { readUrl, readHtml, Plain } from "./read-url";
+import { readUrl, readHtml, readRaw, Plain } from "./read-url";
+import { alternatesFor, feedToText, wpPageHtml, isFeed } from "@/lib/page-alternates";
 import { parseListText, fileLeads } from "./curated";
 import { htmlToText } from "@/lib/application-text";
 import { readRfpSignal } from "./rfp-tips";
@@ -267,17 +268,35 @@ export async function readSignal(signalId: string, text: string, budget: Budget,
  * link addresses carry tracking codes that change without the page changing.
  * Anything that is not HTML (a PDF) is read as plain text.
  */
-export async function readPage(url: string, instead: string): Promise<{ text: string; plain: string; url: string }> {
+export async function readPage(url: string, instead: string): Promise<{ text: string; plain: string; url: string; via?: string }> {
+  const enough = (t: string) => t.split(/\s+/).filter(Boolean).length >= 40;
+  let html: string | null = null, finalUrl = url, failure: unknown = null;
   try {
-    const page = await readHtml(url, instead);
+    // Patch D7: one retry as an ordinary browser when the site turns the reader away.
+    const page = await readHtml(url, instead, { browserRetry: true });
+    html = page.html; finalUrl = page.url;
     const plain = htmlToText(page.html);
-    if (plain.split(/\s+/).length < 40) throw new Plain(`That page has almost no readable text (it may be built in JavaScript). ${instead}`);
-    return { text: htmlToText(inlineLinks(page.html, page.url)), plain, url: page.url };
+    if (enough(plain)) return { text: htmlToText(inlineLinks(page.html, page.url)), plain, url: page.url };
+    failure = new Plain(`That page has almost no readable text (it may be built in JavaScript). ${instead}`);
   } catch (e) {
-    if (!(e instanceof Plain) || !/not a web page/i.test(e.message)) throw e;
-    const doc = await readUrl(url, instead);
-    return { text: doc.text, plain: doc.text, url: doc.url };
+    if (e instanceof Plain && /not a web page/i.test(e.message)) {
+      const doc = await readUrl(url, instead);
+      return { text: doc.text, plain: doc.text, url: doc.url };
+    }
+    if (!(e instanceof Plain) || !/turned our reader away|needs a sign-in|error \(40[34]\)/i.test(e.message)) throw e;
+    failure = e;
   }
+  // Patch D7: the same listing published another way on the same site.
+  for (const alt of alternatesFor(finalUrl, html)) {
+    try {
+      const r = await readRaw(alt, instead, { browserRetry: true });
+      let text: string | null = null;
+      if (isFeed(r.body, r.contentType)) text = feedToText(r.body);
+      else if (r.contentType.includes("json")) { const wp = wpPageHtml(r.body); if (wp) text = htmlToText(inlineLinks(wp.html, wp.link ?? finalUrl)); }
+      if (text && enough(text)) return { text, plain: text, url: finalUrl, via: alt };
+    } catch { /* try the next one */ }
+  }
+  throw failure;
 }
 
 /** Re-read one watched page; file a signal when its content has changed. */
