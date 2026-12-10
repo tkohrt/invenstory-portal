@@ -122,7 +122,7 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   } catch (e) { err = String(e).slice(0, 300); }
   await finish({ subject, counts: r.counts, notice_ids: r.noticeIds, status: sent ? "sent" : "failed", error: err });
   // The review gate counts down only on a real internal edition.
-  if (sent && who.kind === "internal") {
+  if (sent && who.kind === "internal" && prof.delivery.internalLeft > 0) {
     await db.from("rfp_profile").update({ email_internal_left: Math.max(0, prof.delivery.internalLeft - 1) }).eq("tenant_id", tenantId);
   }
   await db.from("audit_log").insert({ actor_user_id: opts.userId ?? null, tenant_id: tenantId, action: "rfp_email",

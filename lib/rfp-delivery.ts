@@ -8,7 +8,9 @@
 // to             the client's addresses.
 // internalTo     For Granted's reviewers (info@forgranted.com is always one).
 // internalLeft   the review gate: while above zero, an edition goes to For
-//                Granted only and counts down by one.
+//                Granted only and counts down by one. (D6: with no client
+//                address set, editions go to For Granted anyway, with no
+//                countdown; adding the client's address is the switch.)
 // paused         nothing sends while true (the default).
 
 export type Cadence = "weekly" | "daily";
@@ -64,7 +66,9 @@ export function recipientsFor(d: RfpDelivery, preview: string | null): { kind: S
   if (preview) return { kind: "preview", to: [preview], cc: [] };
   if (d.paused) return { skip: "The email is paused for this client." };
   const internal = [FG_INBOX, ...d.internalTo.filter(e => e !== FG_INBOX)];
-  if (d.internalLeft > 0) return { kind: "internal", to: internal, cc: [] };
-  if (!d.to.length) return { skip: "No client address is set." };
+  // Patch D6: no client address yet means For Granted keeps getting every
+  // edition, however many review editions are left. Adding the client's
+  // address (only with their written OK) is what starts client delivery.
+  if (d.internalLeft > 0 || !d.to.length) return { kind: "internal", to: internal, cc: [] };
   return { kind: "client", to: d.to, cc: internal };
 }

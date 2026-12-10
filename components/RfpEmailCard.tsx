@@ -48,9 +48,10 @@ export default function RfpEmailCard({ tenantId, delivery, editions, tally }: {
     } catch { setErr("That did not finish. Reload and look at the editions below."); }
     setBusy(null);
   };
+  const fgOnly = `For Granted only (${[FG_INBOX, ...draft.internalTo.filter(e => e !== FG_INBOX)].join(", ")})`;
   const nextGoesTo = draft.paused ? "nobody (paused)" : draft.internalLeft > 0
-    ? `For Granted only (${[FG_INBOX, ...draft.internalTo].join(", ")}); ${draft.internalLeft} review edition${draft.internalLeft === 1 ? "" : "s"} left`
-    : draft.to.length ? `${draft.to.join(", ")}, with For Granted copied` : "nobody: no client address yet";
+    ? `${fgOnly}; ${draft.internalLeft} review edition${draft.internalLeft === 1 ? "" : "s"} left`
+    : draft.to.length ? `${draft.to.join(", ")}, with For Granted copied` : `${fgOnly}, until a client address is added`;
 
   return (
     <section className="wc-card gov-admin">
@@ -79,7 +80,7 @@ export default function RfpEmailCard({ tenantId, delivery, editions, tally }: {
         </div>
         <div className="fe-field"><label htmlFor="em-left">Review editions left</label>
           <input id="em-left" value={left} onChange={e => setLeft(e.target.value)} inputMode="numeric" />
-          <div className="gov-stamp">While above 0, editions go to For Granted only, counting down.</div>
+          <div className="gov-stamp">While above 0, editions go to For Granted only, counting down. With no client address, they always go to For Granted.</div>
         </div>
       </div>
       <div className="fe-row">

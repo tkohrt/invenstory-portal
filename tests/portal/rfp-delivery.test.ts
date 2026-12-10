@@ -30,7 +30,8 @@ describe("who an edition goes to", () => {
   });
   it("after the gate, the client gets it with For Granted copied", () => {
     expect(recipientsFor({ ...base, internalLeft: 0 }, null)).toEqual({ kind: "client", to: ["kumar@example.com"], cc: [FG_INBOX, "shane@example.com"] });
-    expect(recipientsFor({ ...base, internalLeft: 0, to: [] }, null)).toHaveProperty("skip");
+    // D6: no client address means For Granted keeps getting it, with no review editions needed.
+    expect(recipientsFor({ ...base, internalLeft: 0, to: [] }, null)).toEqual({ kind: "internal", to: [FG_INBOX, "shane@example.com"], cc: [] });
   });
 });
 
