@@ -212,6 +212,13 @@ Three things found previewing Underdogs' first client edition.
 
 No migration.
 
+## Patch D16: the RFP email's heading (11 Dec 2026)
+
+The heading inside the client email and its plain-text first line read "RFPs
+for <client>", not "Government RFPs for <client>" (Shane: they are not all
+government RFPs; colleges, airports and nonprofits post them too). The subject
+line already read that way.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.

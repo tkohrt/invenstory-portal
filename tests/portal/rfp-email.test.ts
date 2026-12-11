@@ -168,3 +168,12 @@ describe("patch D15: what a client reads on a first email", () => {
     expect(cutTitle("Navy Band Usher", "Navy Band Usher")).toBe("Navy Band Usher");
   });
 });
+
+describe("patch D16: the heading", () => {
+  it("does not call every RFP a government one", () => {
+    const i = input([row("a", { fit: "High" })]);
+    const r = renderEmail(i, planEmail(i));
+    expect(r.html).toContain(">RFPs for Underdogs</h1>");
+    expect(r.html + r.text).not.toContain("Government RFPs");
+  });
+});

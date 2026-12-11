@@ -276,7 +276,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
 <div style="max-width:640px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;color:#1d1d1d">
   ${logoHtml(i.portalUrl)}
   <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
-  <h1 style="font-size:21px;margin:6px 0 4px">Government RFPs for ${esc(i.client)}</h1>
+  <h1 style="font-size:21px;margin:6px 0 4px">RFPs for ${esc(i.client)}</h1>
   <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Everything open that we have reviewed for you, best first. Each title opens the RFP itself; <b>For Granted overview</b> gives the details, the documents and the buyer in one place. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: we see every vote and use it to tune your search.</p>
   <p style="margin:8px 0 0;color:#555;font-size:13px">${legendPill("#fff1b8", "#6b4e00", "#f0d36b", "Yellow")} due within 14 days · ${legendPill("#e3f0fb", "#1d4f7a", "#b9d6ee", "Blue")} due within 30 days · ${legendPill("#eef4ef", "#1f4d2e", "#cfe1d4", "New")} since your last email</p>
   ${section("Best fits", "High fit with what you sell. Top picks, outlined in gold, have nothing left to check and time to respond.", p.best.map(r => cardHtml(r, i, p)).join(""))}
@@ -291,7 +291,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   const textCard = (r: EmailRow) => `- ${p.topIds.includes(r.noticeId) ? "TOP PICK: " : ""}${r.title}${r.agency ? ` (${r.agency})` : ""}${p.newIds.includes(r.noticeId) ? " [new]" : ""}\n  ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${toYou(r.rationale, i.client)}` : ""}\n  👍 Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  👎 Not for us: ${i.link(r.noticeId, "not_for_us")}`;
   const textLow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}, ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  ${r.url}` : ""}\n  👍 ${i.link(r.noticeId, "worth_a_look")}\n  👎 ${i.link(r.noticeId, "not_for_us")}`;
   const text = [
-    `Government RFPs for ${i.client}, ${date}`,
+    `RFPs for ${i.client}, ${date}`,
     `Everything open that we have reviewed for you, best first.`,
     p.best.length ? `BEST FITS\n${p.best.map(textCard).join("\n")}` : "",
     p.medium.length ? `MEDIUM FITS\n${p.medium.map(textCard).join("\n")}` : "",
