@@ -6,9 +6,15 @@
 // shows a small page; the click is a POST from that page. For Worth a look
 // the page submits itself (scanners rarely run script); for Not for us the
 // person picks a reason.
-import { verifyFeedback, REASONS, REASON_LABEL, type Reason } from "@/lib/rfp-token";
-import { feedbackSecret, recordFeedback } from "@/lib/server/rfp-feedback";
+//
+// Patch D8: one tap. Both verdicts submit themselves (scanners rarely run
+// script; a button is there when script is off), record, and land on the
+// RFP's overview page showing the vote. A reason for Not for us is optional
+// and given there afterwards (amend=1 adds it to the vote just made).
+import { verifyFeedback, signView, REASONS, type Reason } from "@/lib/rfp-token";
+import { feedbackSecret, recordFeedback, amendReason } from "@/lib/server/rfp-feedback";
 import { esc } from "@/lib/rfp-email";
+import { APP_URL } from "@/lib/server/digest";
 
 export const dynamic = "force-dynamic";
 
@@ -24,26 +30,25 @@ export async function GET(req: Request) {
   const b = verifyFeedback(feedbackSecret(), token);
   if (!b) return expired();
   const t = esc(token!);
-  if (b.verdict === "worth_a_look") {
-    return page("Worth a look", `<h1>Mark this as worth a look?</h1>
-<form method="post" id="f"><input type="hidden" name="t" value="${t}"><button class="primary" type="submit">Yes, worth a look</button></form>
+  const label = b.verdict === "worth_a_look" ? "&#128077; Worth a look" : "&#128078; Not for us";
+  return page("Recording your vote", `<h1>Recording ${label}&hellip;</h1>
+<form method="post" id="f"><input type="hidden" name="t" value="${t}"><noscript><button class="primary" type="submit">Record ${label}</button></noscript></form>
 <script>document.getElementById("f").submit()</script>`);
-  }
-  return page("Not for us", `<h1>Not for us. What was the reason?</h1><p>One tap. It tunes what we send you.</p>
-<form method="post"><input type="hidden" name="t" value="${t}">
-${REASONS.map(r => `<button type="submit" name="reason" value="${r}">${esc(REASON_LABEL[r])}</button>`).join("")}
-<button type="submit" name="reason" value="">Skip the reason</button></form>`);
 }
 
 export async function POST(req: Request) {
   let form: FormData;
   try { form = await req.formData(); } catch { return expired(); }
-  const b = verifyFeedback(feedbackSecret(), form.get("t"));
+  const secret = feedbackSecret();
+  const b = verifyFeedback(secret, form.get("t"));
   if (!b) return expired();
   const raw = String(form.get("reason") ?? "");
   const reason = (REASONS as readonly string[]).includes(raw) ? (raw as Reason) : null;
-  const r = await recordFeedback(b, reason);
+  const amend = form.get("amend") === "1";
+  const r = amend ? await amendReason(b, reason) : await recordFeedback(b, reason);
   if (!r.ok) return page("Not recorded", `<h1>That could not be recorded</h1><p>Reply to the email instead and we&rsquo;ll record it by hand.</p>`, 400);
-  return page("Thank you", `<h1>${b.verdict === "worth_a_look" ? "Marked worth a look" : "Marked not for us"}</h1>
-<p>${r.title ? `&ldquo;${esc(r.title)}&rdquo;. ` : ""}Thanks. Every tap tunes what the next email brings. You can close this page.</p>`);
+  // Straight to the overview page, which shows the vote (and, for Not for us, an optional reason).
+  const view = signView(secret, { tenantId: b.tenantId, noticeId: b.noticeId, emailId: b.emailId });
+  const after = amend ? `reason=${reason ? "saved" : "skipped"}` : `voted=${b.verdict}`;
+  return new Response(null, { status: 303, headers: { Location: `${APP_URL}/api/rfp/view?t=${encodeURIComponent(view)}&${after}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }

@@ -188,13 +188,19 @@ describe("the email", () => {
   it("links the title to the RFP itself and gives four buttons: source, overview, Worth a look, Not for us (D5)", () => {
     const src = "https://procurement.opengov.com/portal/clevelandoh/projects/318077";
     expect(r.html).toMatch(new RegExp(`font-weight:600"><a href="${src.replace(/[./]/g, "\\$&")}"`));
-    const order = [">Open the RFP source</a>", ">For Granted overview</a>", ">Worth a look</a>", ">Not for us</a>"].map(b => r.html.indexOf(b));
+    const order = [">Open the RFP source</a>", ">For Granted overview</a>", "; Worth a look</a>", "; Not for us</a>"].map(b => r.html.indexOf(b));
     expect(order.every(k => k > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(r.html).toContain(`<a href="https://portal.example/api/rfp/view?t=${N}"`);
     expect(r.html).toContain("OpenGov needs a free vendor account for the documents.");
     expect(r.text).toContain(`Open the RFP source: ${src}`);
     expect(r.text).toContain(`For Granted overview: https://portal.example/api/rfp/view?t=${N}`);
+  });
+  it("colors the votes green and red with thumbs (D8)", () => {
+    expect(r.html).toMatch(/background:#1e7b3c;color:#fff">&#128077; Worth a look<\/a>/);
+    expect(r.html).toMatch(/background:#b42318;color:#fff">&#128078; Not for us<\/a>/);
+    expect(r.text).toContain("👍 Worth a look:");
+    expect(r.text).toContain("👎 Not for us:");
   });
   it("ends with the line to log into the portal", () => {
     expect(r.html).toContain("Log into the For Granted Portal</a> to see more detail");

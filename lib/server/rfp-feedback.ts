@@ -26,3 +26,14 @@ export async function recordFeedback(b: TokenBody, reason: Reason | null): Promi
   await db.from("audit_log").insert({ actor_user_id: null, tenant_id: b.tenantId, action: "rfp_feedback", detail: `${b.verdict}${reason ? ` (${reason})` : ""} ${b.noticeId}` });
   return { ok: true, title };
 }
+
+/** Patch D8: the optional reason, added to the Not for us vote just recorded (not a second vote). */
+export async function amendReason(b: TokenBody, reason: Reason | null): Promise<{ ok: boolean; title: string | null }> {
+  if (b.verdict !== "not_for_us") return { ok: false, title: null };
+  if (!reason) return { ok: true, title: null };
+  const { data: last } = await db.from("rfp_feedback").select("id").eq("tenant_id", b.tenantId).eq("notice_id", b.noticeId)
+    .eq("verdict", "not_for_us").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!last) return { ok: false, title: null };
+  const { error } = await db.from("rfp_feedback").update({ reason }).eq("tenant_id", b.tenantId).eq("id", (last as { id: string }).id);
+  return { ok: !error, title: null };
+}

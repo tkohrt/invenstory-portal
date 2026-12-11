@@ -4,6 +4,7 @@
 // routes are app/api/rfp/view and app/api/rfp/buyer.
 import { esc } from "./rfp-email";
 import { displayAgency, displayTitle } from "./display-name";
+import { REASONS, REASON_LABEL } from "./rfp-token";
 import { BUYER_FIELD_LABEL, creditLine, type BuyerField, type FactOrigin } from "./rfp-buyer";
 
 export interface PageFact { field: BuyerField; value: string; origin: FactOrigin; source_url: string | null; as_of: string | null }
@@ -22,7 +23,11 @@ export interface RfpView {
   buyerName: string | null; facts: PageFact[]; notes: PageNote[];
   portal: { site: string | null; platform: string | null; loginNote: string | null };
 }
-export interface PageLinks { worth: string; notForUs: string; buyer: string; portal: string }
+export interface PageLinks {
+  worth: string; notForUs: string; buyer: string; portal: string;
+  /** Patch D8: the vote just made, a reason just given, and where the optional reason goes. */
+  vote?: { justVoted: "worth_a_look" | "not_for_us" | null; reason: "saved" | "skipped" | null; reasonForm: { action: string; token: string } };
+}
 
 const safeUrl = (u: string | null | undefined) => { try { const x = new URL(u ?? ""); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
 const noDash = (s: string) => s.replace(/[—–]/g, ",");
@@ -64,6 +69,9 @@ h2{font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#1f4d2e;bor
 .facts td{padding:6px 0;border-top:1px solid #e5e5e0;vertical-align:top}
 .facts td:first-child{color:#666;width:38%;padding-right:10px}
 .btn{display:inline-block;padding:11px 16px;border-radius:7px;text-decoration:none;font-size:15px;font-weight:600;margin:4px 6px 4px 0}
+.btn.up{background:#1e7b3c;color:#fff}.btn.down{background:#b42318;color:#fff}.btn.faded{background:#fff;border:1px solid #ccc;color:#555;font-weight:400}
+.voted{border-radius:7px;padding:10px 12px;font-size:14px;margin:10px 0}.voted.up{background:#e7f4ec;border:1px solid #b5dcc2}.voted.down{background:#fbeae8;border:1px solid #efc2bd}
+.reasons button{margin:6px 6px 0 0;padding:7px 11px;border-radius:6px;border:1px solid #ccc;background:#fff;font-size:13px;cursor:pointer}
 .go{background:#1f4d2e;color:#fff}.quiet{background:#eceee9;color:#222}
 .note{background:#fff6dd;border:1px solid #f0dc9e;border-radius:7px;padding:9px 12px;font-size:14px;margin:10px 0}
 .fit{background:#eef4ef;border-radius:7px;padding:10px 12px;font-size:14px}
@@ -117,9 +125,9 @@ export function renderRfpPage(view: RfpView, links: PageLinks): string {
 <p class="due">Due ${t(whenLine(n.due_at, n.due_date_only))}</p>
 <div style="margin:14px 0 4px">
   ${agencyUrl ? `<a class="btn go" href="${esc(agencyUrl)}" rel="noopener noreferrer">Open the agency&rsquo;s notice${site ? ` on ${t(site)}` : ""}</a>` : ""}
-  <a class="btn quiet" href="${esc(links.worth)}">Worth a look</a>
-  <a class="btn quiet" href="${esc(links.notForUs)}">Not for us</a>
+  ${voteButtons(r.triage, links)}
 </div>
+${voteNote(r.triage, links)}
 ${v.portal.loginNote ? `<div class="note">${t(v.portal.loginNote)}</div>` : ""}
 <h2>Why it may fit</h2>
 <div class="fit">${fitLine}${t(toYou(r.rationale ?? "No reason was recorded."))}${r.clientQuote ? `<div class="cred" style="margin-top:6px">From your profile: &ldquo;${t(r.clientQuote)}&rdquo;</div>` : ""}</div>
@@ -164,3 +172,28 @@ ${list(v.past, "None yet. The engine has been watching since December 2026.")}
 
 export const PAGE_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" };
 export const gonePage = (portalUrl: string) => shell("Link expired", `<h1>This link has expired or is not valid</h1><p>Reply to your email and we&rsquo;ll send the details.</p>`, portalUrl);
+
+// Patch D8: the client's vote, shown where they look. The picked button is
+// solid with a tick; the other is faded and offers to change it.
+export function voteButtons(triage: string | null, links: PageLinks): string {
+  if (triage === "worth_a_look") return `<a class="btn up" href="${esc(links.worth)}">&#10003; &#128077; Worth a look</a>
+  <a class="btn faded" href="${esc(links.notForUs)}">&#128078; Change to Not for us</a>`;
+  if (triage === "not_for_us") return `<a class="btn faded" href="${esc(links.worth)}">&#128077; Change to Worth a look</a>
+  <a class="btn down" href="${esc(links.notForUs)}">&#10003; &#128078; Not for us</a>`;
+  return `<a class="btn up" href="${esc(links.worth)}">&#128077; Worth a look</a>
+  <a class="btn down" href="${esc(links.notForUs)}">&#128078; Not for us</a>`;
+}
+
+export function voteNote(triage: string | null, links: PageLinks): string {
+  const v = links.vote;
+  if (triage === "worth_a_look") {
+    return `<div class="voted up"><b>&#128077; You marked this worth a look.</b>${v?.justVoted ? " Thanks, it&rsquo;s recorded and For Granted can see it." : ""}</div>`;
+  }
+  if (triage !== "not_for_us") return "";
+  const head = `<div class="voted down"><b>&#128078; You marked this not for us.</b> It won&rsquo;t appear in your emails again.`;
+  if (v?.reason === "saved") return `${head} Thanks for the reason; it helps us tune what we send.</div>`;
+  if (!v?.justVoted || !v.reasonForm) return `${head}</div>`;
+  return `${head}<form class="reasons" method="post" action="${esc(v.reasonForm.action)}"><div style="margin-top:8px">Why? (optional, one tap)</div>
+<input type="hidden" name="t" value="${esc(v.reasonForm.token)}"><input type="hidden" name="amend" value="1">
+${REASONS.map(x => `<button type="submit" name="reason" value="${x}">${esc(REASON_LABEL[x])}</button>`).join("")}</form></div>`;
+}
