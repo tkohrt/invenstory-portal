@@ -160,6 +160,32 @@ Primary engine = **document-level extraction** (`lib/server/doc-extract.ts`):
 
 - **The upload drawer waits for its uploads (patch D13, 11 Dec 2026, Shane).** No migration. Shane pressed Done while a file was still going up: the drawer closed at once, nothing on the page showed the upload, and the document's card appeared about half a minute later when `/api/upload/complete` finally wrote its row. The upload had carried on in the closed panel's async call, so leaving the page in that gap would have lost the file silently. Now `UploadPanel` reports uploads in flight (`onUploadingChange`) and sets a `beforeunload` warning while any are going; in `UploadDrawer` the Done button reads "Uploading 1 file…" and is disabled until they land, and closing by the X or backdrop asks first ("Keep waiting" / "Close anyway"). Labels are in `lib/upload-stage.ts` (`uploadingLabel`, `uploadingNotice`, tested). **Not covered:** setup's Continue and Skip (they guard files not yet added, not uploads in flight), and a failed upload's message is still lost if the drawer is closed.
 
+## Patch D14: an alert when indexing is refused, and "Finish indexing for all" (11 Dec 2026)
+
+From 12 November to 11 December 2026 the `embed` edge function answered 401 to
+every call: its `EMBED_FN_SECRET` (Supabase function secrets) no longer matched
+Vercel's. `lib/server/embed.ts` returns null on any failure, so nothing said so;
+documents read "ready" with "semantic index pending" and search fell back to
+keywords for a month.
+
+- `lib/embed-health.ts` (pure, tested): `embedRefusal(status)` calls 401/403
+  `wrong_secret` and 503 `not_serving`; 546, 429, 5xx and timeouts are a busy
+  moment and never alert. `refusalLine` is the plain-words message with the fix.
+- `lib/server/embed-alert.ts`: `reportEmbedStatus(status)` posts to Slack
+  (`SLACK_ADMIN_WEBHOOK_URL`) and emails info@forgranted.com, once per kind per
+  UTC day. The dedup row is `audit_log` action `embed_refused`, `tenant_id`
+  null, `detail` = `refusalKey`. Best-effort: it must never fail a search or an
+  upload. `embed.ts` calls it from both `!res.ok` branches.
+- `lib/server/index-backlog.ts` + `POST /api/admin/index-backlog` (admin only,
+  one round of about 50 seconds) + `components/IndexBacklogCard.tsx` on
+  `/admin/clients`: the card shows only while documents carry `INDEX_PENDING`,
+  and "Finish indexing for all" repeats rounds until none are left, stopping
+  with a plain message if a round indexes nothing. The cross-tenant document
+  read is annotated tenant-safe; every write is scoped by that document's
+  `tenant_id` through `indexMissingEmbeddings`.
+- If the two secrets ever differ again: copy Vercel's `EMBED_FN_SECRET` into
+  Supabase (Edge Functions, Secrets), then press the button. No migration.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.
