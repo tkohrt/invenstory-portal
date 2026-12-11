@@ -1,11 +1,12 @@
 // Patch D9: one RFP however many times it was posted, from the 11 December email.
 import { describe, it, expect } from "vitest";
-import { oneRowPerRfp, saysClosed, groupPostings, type Posting } from "@/lib/rfp-versions";
+import { oneRowPerRfp, saysClosed, groupPostings, setAsideFromText, type Posting, type ReviewOpts } from "@/lib/rfp-versions";
 
-type Row = { noticeId: string; title: string; solicitation: string | null; agency: string | null; url: string | null; firstSeenAt: string; clientTriage: string | null };
+type Row = { noticeId: string; title: string; solicitation: string | null; agency: string | null; url: string | null; firstSeenAt: string; clientTriage: string | null; dueAt?: string | null; checks?: string[] };
 const row = (noticeId: string, o: Partial<Row> = {}): Row => ({ noticeId, title: noticeId, solicitation: null, agency: null, url: null, firstSeenAt: "2026-12-10T00:00:00Z", clientTriage: null, ...o });
-const run = (rows: Row[], posted: Record<string, { at: string; text?: string }>, known: Posting[] = []) =>
-  oneRowPerRfp(rows, new Map(rows.map(r => [r, { id: r.noticeId, solicitation: r.solicitation, agency: r.agency, url: r.url, postedAt: posted[r.noticeId]?.at ?? null, text: posted[r.noticeId]?.text ?? null }])), known);
+const NOW = new Date("2026-12-11T12:00:00Z");
+const run = (rows: Row[], posted: Record<string, { at: string; text?: string; setAside?: string }>, known: Posting[] = [], opts: Omit<ReviewOpts, "now"> = {}) =>
+  oneRowPerRfp(rows, new Map(rows.map(r => [r, { id: r.noticeId, solicitation: r.solicitation, agency: r.agency, url: r.url, postedAt: posted[r.noticeId]?.at ?? null, text: posted[r.noticeId]?.text ?? null, setAside: posted[r.noticeId]?.setAside ?? null }])), known, { now: NOW, ...opts });
 
 describe("one row per RFP", () => {
   it("shows the band BPA once, the newest posting", () => {
@@ -75,4 +76,42 @@ describe("logo (D9)", () => {
     expect(h).toContain(`alt="For Granted"`);
   });
   it("leaves it out when the portal address is not safe", () => expect(logoHtml("javascript:alert(1)")).toBe(""));
+});
+
+describe("probably closed: no due date and nothing posted for 90 days (D10)", () => {
+  it("drops the Summit County ADM campaign posted in February", () => {
+    expect(run([row("adm", { agency: "County of Summit ADM Board", url: "https://admboard.org/rfp" })], { adm: { at: "2026-02-18" } })).toEqual([]);
+  });
+  it("keeps a recent posting with no due date, and an old one that states a future due date", () => {
+    expect(run([row("new", { url: "https://a.org/1" })], { new: { at: "2026-11-30" } })).toHaveLength(1);
+    expect(run([row("old", { url: "https://a.org/2", dueAt: "2027-01-20T00:00:00Z" })], { old: { at: "2026-02-01" } })).toHaveLength(1);
+  });
+});
+
+describe("eligibility from the newest posting (D10)", () => {
+  const sol = { solicitation: "FA706027Q0001", agency: "DEPT OF DEFENSE", dueAt: "2026-12-29T22:00:00Z" };
+  const third: Posting = { id: "3b3d", ...sol, url: null, postedAt: "2026-12-09T13:40:24Z", setAside: "SDVOSBC",
+    text: "**This acquisition is set aside solely for Service-Disabled Veteran Owned Small Businesses and Woman Owned Small Businesses. A total of 4 awardees will be selected**" };
+  it("reads set-asides stated in words", () => {
+    expect(setAsideFromText(third.text).sort()).toEqual(["SDVOSBC", "WOSB"]);
+    expect(setAsideFromText("This procurement is a total small business set-aside.")).toEqual(["SBA"]);
+    expect(setAsideFromText("Open to all businesses; women-owned firms are encouraged.")).toEqual([]);
+  });
+  it("drops the band BPA once the client is known to hold neither status", () => {
+    const no = { set_asides: { statuses: { sdvosb: "no", wosb: "no" } } } as unknown as ReviewOpts["answers"];
+    expect(run([row("3653", { ...sol, checks: [] })], { "3653": { at: "2026-12-09T11:37:06Z", setAside: "SDVOSBC" } }, [third], { answers: no })).toEqual([]);
+  });
+  it("keeps it while the statuses are unanswered, with the newest posting's set-aside as the check", () => {
+    const out = run([row("3653", { ...sol, checks: ["SAM.gov registration has not been confirmed.", "Set aside for Service-disabled veteran-owned (SDVOSB): not confirmed for this client."] })],
+      { "3653": { at: "2026-12-09T11:37:06Z", setAside: "SDVOSBC" } }, [third]);
+    expect(out).toHaveLength(1);
+    expect(out[0].checks).toHaveLength(2);
+    expect(out[0].checks![1]).toBe("Set aside for Service-disabled veteran-owned (SDVOSB) or Woman-owned small business (WOSB): not confirmed for this client.");
+  });
+  it("keeps it when the client holds one of the statuses", () => {
+    const wosb = { set_asides: { statuses: { sdvosb: "no", wosb: "yes" } } } as unknown as ReviewOpts["answers"];
+    const out = run([row("3653", { ...sol, checks: ["Set aside for Service-disabled veteran-owned (SDVOSB): not confirmed for this client."] })], { "3653": { at: "2026-12-09T11:37:06Z", setAside: "SDVOSBC" } }, [third], { answers: wosb });
+    expect(out).toHaveLength(1);
+    expect(out[0].checks).toEqual([]);
+  });
 });

@@ -264,7 +264,7 @@ export function samDaysLeft(a: GovAnswers, today: Date = new Date()): number | n
  * here (ISBEE, VSA, EDWOSB and the like) is one this profile does not ask
  * about, so it always screens as "check".
  */
-const SET_ASIDE_CODE: Record<string, SetAsideKey> = {
+export const SET_ASIDE_CODE: Record<string, SetAsideKey> = {
   SBA: "small_business", SBP: "small_business",
   "8A": "eight_a", "8AN": "eight_a",
   WOSB: "wosb", WOSBSS: "wosb",
