@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   const secret = feedbackSecret();
   const b = verifyView(secret, token);
   if (!b) return gone();
-  const data = await rfpPageData(b.tenantId, b.noticeId).catch(() => null);
+  const data = await rfpPageData(b.tenantId, b.noticeId, { viewerEmailId: b.emailId }).catch(() => null);
   if (!data) return gone();
   const sign = (verdict: "worth_a_look" | "not_for_us") => signFeedback(secret, { tenantId: b.tenantId, noticeId: b.noticeId, verdict, emailId: b.emailId });
   const fb = (verdict: "worth_a_look" | "not_for_us") => `${APP_URL}/api/rfp/feedback?t=${encodeURIComponent(sign(verdict))}`;

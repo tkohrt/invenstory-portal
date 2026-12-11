@@ -152,19 +152,62 @@ const NEW_TAG = `<span style="${PILL};background:#eef4ef;color:#1f4d2e;border:1p
 /** The fit reader writes about "the client"; the client reads "you", with the verb agreeing ("the client sells" becomes "you sell"). */
 const IRREGULAR: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", focuses: "focus" };
 const plural = (v: string) => IRREGULAR[v] ?? (/(ss|sh|ch|x|z)es$/.test(v) ? v.slice(0, -2) : /[^s]s$/.test(v) && !/(ous|ss|us|is)$/.test(v) ? v.slice(0, -1) : v);
-export const toYou = (s: string) => s
+/** Patch D15: a pronoun for the client, later in a sentence that already says "you" ("your offerings, which they have shipped"). */
+const THEY: Record<string, string> = { "they have": "you have", "they are": "you are", "they do": "you do", they: "you", their: "your", theirs: "yours", them: "you", themselves: "yourselves" };
+const theyToYou = (s: string) => s.replace(/[^.!?]+[.!?]?/g, sentence => {
+  const at = sentence.search(/\b[Yy]our?\b/);
+  if (at < 0) return sentence;
+  return sentence.slice(0, at) + sentence.slice(at).replace(/\b(they have|they are|they do|themselves|theirs|their|them|they)\b/g, m => THEY[m]);
+});
+const reEsc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Patch D15: the fit reader sometimes names the client ("work Underdogs builds"); the client reads "you". */
+const nameToClient = (s: string, name: string) => {
+  const n = reEsc(name.trim());
+  if (n.length < 3) return s;
+  return s
+    .replace(new RegExp(`(^|[.!?]\\s+)${n}(?:'s|\u2019s|'|\u2019)(?=\\s)`, "g"), "$1The client's")
+    .replace(new RegExp(`\\b${n}(?:'s|\u2019s|'|\u2019)(?=\\s)`, "g"), "the client's")
+    .replace(new RegExp(`(^|[.!?]\\s+)${n}\\b`, "g"), "$1The client")
+    .replace(new RegExp(`\\b${n}\\b`, "g"), "the client");
+};
+const toYouCore = (s: string) => s
   .replace(/\b([Tt])he client's\b/g, (_m, t: string) => (t === "T" ? "Your" : "your"))
   .replace(/\b([Tt])he client(\s+(?:\w+ly\s+)?)(\w+)\b/g, (_m, t: string, gap: string, verb: string) => `${t === "T" ? "You" : "you"}${gap}${plural(verb)}`)
   .replace(/\b([Tt])he client\b/g, (_m, t: string) => (t === "T" ? "You" : "you"))
   // A second verb for the same subject: "you sell design and has shipped" reads "and have shipped".
-  .replace(/(\b[Yy]ou\b[^.;]{0,160}?\band\s+(?:\w+ly\s+)?)(has|is|was|does)\b/g, (_m, head: string, verb: string) => `${head}${IRREGULAR[verb]}`);
+  .replace(/(\b[Yy]ou\b[^.;]{0,160}?\band\s+(?:\w+ly\s+)?)(has|is|was|does)\b/g, (_m, head: string, verb: string) => `${head}${IRREGULAR[verb]}`)
+  // Patch D15: "you sell and ships" reads "you sell and ship".
+  .replace(/(\b[Yy]ou\s+(?:\w+ly\s+)?\w+\s+and\s+)(\w+s)\b/g, (_m, head: string, verb: string) => `${head}${plural(verb)}`);
+/** What the client reads: "the client" and (given its name) the client's own name become "you", and so do the pronouns that follow. */
+export const toYou = (s: string, clientName?: string | null) => theyToYou(toYouCore(clientName ? nameToClient(s, clientName) : s));
+
+/**
+ * Patch D15: whose vote is it? For Granted votes on its review copies to tune
+ * the scan; in what the client receives, "You marked this worth a look" is
+ * true only for a vote the client cast. A For Granted "Not for us" still keeps
+ * a notice out. `own` is the notices the client itself marked Worth a look.
+ */
+export function onlyClientVotes<R extends { noticeId: string; clientTriage: string | null }>(rows: R[], own: ReadonlySet<string>): R[] {
+  return rows.map(r => r.clientTriage === "worth_a_look" && !own.has(r.noticeId) ? { ...r, clientTriage: null } : r);
+}
+
+/** Patch D15: a deadline this far off is more often a filing slip or an open-ended notice than a real response date. */
+export const FAR_DUE_DAYS = 180;
+/** Patch D15: SAM cuts some titles at 50 characters, mid-word ("...Energy Dominance Fina"); say so with an ellipsis. */
+export function cutTitle(raw: string, shown: string): string {
+  const bare = raw.replace(/^\s*[A-Z0-9]{1,4}\s*--\s*/, "").trim();
+  return bare.length === 50 && /[A-Za-z]$/.test(bare) && !shown.endsWith("\u2026") ? `${shown}\u2026` : shown;
+}
 const shortDue = (r: EmailRow, today: Date) => {
   if (!r.dueAt) return "No due date stated";
   const tz = r.dueDateOnly ? "UTC" : "America/New_York";
   const d = new Date(r.dueAt);
   // The year only when it is not this year (a far-off date reads "Nov 25, 2027").
   const otherYear = d.toLocaleDateString("en-US", { year: "numeric", timeZone: tz }) !== today.toLocaleDateString("en-US", { year: "numeric", timeZone: "America/New_York" });
-  return `Due ${d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear ? { year: "numeric" } : {}), timeZone: tz })}${r.dueDateOnly ? "" : `, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET`}`;
+  const day = d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(otherYear ? { year: "numeric" } : {}), timeZone: tz });
+  // Patch D15: a far-off date is shown as listed, with a nudge to confirm it.
+  if ((daysUntil(r, today) ?? 0) > FAR_DUE_DAYS) return `Listed as due ${day} (confirm on the source)`;
+  return `Due ${day}${r.dueDateOnly ? "" : `, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" })} ET`}`;
 };
 function votes(r: EmailRow, i: EmailInput, small = false): string {
   const B = small ? `${BTN};padding:5px 10px` : BTN;
@@ -177,10 +220,10 @@ function cardHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
   const url = safeUrl(r.url);
   const top = p.topIds.includes(r.noticeId);
   const buyer = [r.agency, r.contactName ? `Contact: ${r.contactName}${r.contactEmail ? ` (${r.contactEmail})` : ""}` : null].filter(Boolean).join(". ");
-  const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""))) : "";
+  const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""), i.client)) : "";
   const quote = r.clientQuote ? `<br/><span style="color:#555">From your profile: &ldquo;${esc(r.clientQuote)}&rdquo;</span>` : "";
   const flags = [
-    ...r.checks.slice(0, 3).map(c => `Check: ${esc(toYou(c).replace(/ for this client\./, " for you."))}`),
+    ...r.checks.slice(0, 3).map(c => `Check: ${esc(toYou(c, i.client).replace(/ for this client\./, " for you."))}`),
     r.statedValue ? `Stated value about ${money(r.statedValue)}` : null,
     r.scoutNote ? esc(r.scoutNote) : null,
   ].filter(Boolean).map(f => `<div style="color:#7a5b00;font-size:12px;margin-top:3px">${f}</div>`).join("");
@@ -208,7 +251,7 @@ function cardHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
 /** A compact row: Low fits, with only the two votes. */
 function lowHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
   const href = safeUrl(r.url) ?? (i.view ? i.view(r.noticeId) : null);
-  const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""))) : "";
+  const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""), i.client)) : "";
   return `<tr><td style="padding:9px 0;border-top:1px solid #e6e6e6;font-size:13px;vertical-align:top">
     ${href ? `<a href="${esc(href)}" style="color:#1f4d2e;font-weight:600">${esc(r.title)}</a>` : `<b>${esc(r.title)}</b>`}${dueTag(r, i.today)}${p.newIds.includes(r.noticeId) ? NEW_TAG : ""}
     <div style="color:#555;margin-top:2px">${esc([r.agency, shortDue(r, i.today)].filter(Boolean).join(" · "))}</div>
@@ -222,7 +265,7 @@ const legendPill = (bg: string, fg: string, bd: string, t: string) => `<span sty
 
 export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   // Patch D4: SAM's capitals and back-to-front agency names read normally.
-  const readable = (r: EmailRow): EmailRow => ({ ...r, title: displayTitle(r.title), agency: displayAgency(r.agency) });
+  const readable = (r: EmailRow): EmailRow => ({ ...r, title: cutTitle(r.title, displayTitle(r.title)), agency: displayAgency(r.agency) });
   const p: EmailPlan = { ...plan, best: plan.best.map(readable), medium: plan.medium.map(readable), low: plan.low.map(readable) };
   const date = longDate(i.today);
   const counts = { best: p.best.length, medium: p.medium.length, low: p.low.length + p.lowMore, top: p.topIds.length, new: p.newIds.length, early: p.early.length };
@@ -245,7 +288,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   <p style="margin-top:8px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
 </div></body></html>`;
   const d = (r: EmailRow) => { const n = daysUntil(r, i.today); return n !== null && n < TAG_BLUE_DAYS ? ` [${n <= 0 ? "due today" : n === 1 ? "due tomorrow" : `due in ${n} days`}]` : ""; };
-  const textCard = (r: EmailRow) => `- ${p.topIds.includes(r.noticeId) ? "TOP PICK: " : ""}${r.title}${r.agency ? ` (${r.agency})` : ""}${p.newIds.includes(r.noticeId) ? " [new]" : ""}\n  ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${toYou(r.rationale)}` : ""}\n  👍 Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  👎 Not for us: ${i.link(r.noticeId, "not_for_us")}`;
+  const textCard = (r: EmailRow) => `- ${p.topIds.includes(r.noticeId) ? "TOP PICK: " : ""}${r.title}${r.agency ? ` (${r.agency})` : ""}${p.newIds.includes(r.noticeId) ? " [new]" : ""}\n  ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${toYou(r.rationale, i.client)}` : ""}\n  👍 Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  👎 Not for us: ${i.link(r.noticeId, "not_for_us")}`;
   const textLow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}, ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  ${r.url}` : ""}\n  👍 ${i.link(r.noticeId, "worth_a_look")}\n  👎 ${i.link(r.noticeId, "not_for_us")}`;
   const text = [
     `Government RFPs for ${i.client}, ${date}`,

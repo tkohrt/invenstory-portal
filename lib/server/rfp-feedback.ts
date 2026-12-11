@@ -27,6 +27,21 @@ export async function recordFeedback(b: TokenBody, reason: Reason | null): Promi
   return { ok: true, title };
 }
 
+/**
+ * Patch D15: the notices this client itself marked Worth a look: a vote from
+ * an edition sent to the client, or one not made from an email at all. Votes
+ * For Granted cast on review copies and previews are not the client's.
+ */
+export async function clientOwnVotes(tenantId: string): Promise<Set<string>> {
+  const [{ data: votes }, { data: editions }] = await Promise.all([
+    db.from("rfp_feedback").select("notice_id, via, email_id").eq("tenant_id", tenantId).eq("verdict", "worth_a_look").limit(2000),
+    db.from("rfp_email").select("id").eq("tenant_id", tenantId).eq("kind", "client").limit(2000),
+  ]);
+  const client = new Set(((editions ?? []) as { id: string }[]).map(e => e.id));
+  return new Set(((votes ?? []) as { notice_id: string; via: string | null; email_id: string | null }[])
+    .filter(v => v.via !== "email" || (v.email_id !== null && client.has(v.email_id))).map(v => v.notice_id));
+}
+
 /** Patch D8: the optional reason, added to the Not for us vote just recorded (not a second vote). */
 export async function amendReason(b: TokenBody, reason: Reason | null): Promise<{ ok: boolean; title: string | null }> {
   if (b.verdict !== "not_for_us") return { ok: false, title: null };

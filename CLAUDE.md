@@ -186,6 +186,32 @@ keywords for a month.
 - If the two secrets ever differ again: copy Vercel's `EMBED_FN_SECRET` into
   Supabase (Edge Functions, Secrets), then press the button. No migration.
 
+## Patch D15: the first client email reads right (11 Dec 2026)
+
+Three things found previewing Underdogs' first client edition.
+
+- **Whose vote.** For Granted votes on review copies; `client_triage` then
+  read "You marked this worth a look" to the client. `clientOwnVotes(tenantId)`
+  (lib/server/rfp-feedback.ts) is the notices the client itself marked Worth a
+  look (a vote whose `email_id` is a `kind = 'client'` edition, or one not made
+  from an email). `onlyClientVotes` (lib/rfp-email.ts, pure) blanks the rest
+  for client editions and previews, before postings are merged; internal
+  review editions still show For Granted's votes. A For Granted "Not for us"
+  still keeps a notice out. The overview page (`rfpPageData`, given the view
+  token's edition) follows the same rule.
+- **"You" all the way through.** `toYou(s, clientName)` now also turns the
+  client's name into "you" ("work Underdogs builds" reads "work you build") and
+  the pronouns after a "you" in the same sentence ("your offerings that they
+  have shipped" reads "you have"). A sentence with no "you" is left alone, so
+  "the agency wants their brand refreshed" keeps "their".
+- **Stale and odd rows.** `Posting.dueAt`: when the newest posting of an RFP
+  has a deadline in the past, the RFP is dropped (`oneRowPerRfp`), whatever an
+  older posting says. A due date more than `FAR_DUE_DAYS` (180) out reads
+  "Listed as due ... (confirm on the source)". `cutTitle` adds an ellipsis to a
+  title SAM cut at 50 characters.
+
+No migration.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.

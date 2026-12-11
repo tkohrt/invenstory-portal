@@ -21,6 +21,8 @@ export interface Posting {
   postedAt: string | null; firstSeenAt?: string | null; text?: string | null; typeRaw?: string | null;
   /** SAM's set-aside code(s) on this posting (rfp_notice.set_aside), when it has one. */
   setAside?: string | null;
+  /** Patch D15: this posting's response deadline, when it states one. */
+  dueAt?: string | null;
 }
 
 const CLOSED = [
@@ -96,6 +98,10 @@ export function oneRowPerRfp<R extends RowLike>(rows: R[], posting: Map<R, Posti
   const out: R[] = [];
   for (const g of groupPostings(items, known)) {
     if (g.closed) continue;
+    // Patch D15: the newest posting's deadline has passed, so the RFP is over,
+    // whatever date an older posting carries (the Delaware vehicle-wrap notice:
+    // its first posting said July 2029, its last was due 1 September 2026).
+    if (g.newest.dueAt && Date.parse(g.newest.dueAt) < now) continue;
     const votes = g.members.map(m => m.row.clientTriage).filter(Boolean) as string[];
     const triage = votes.includes("not_for_us") ? "not_for_us" : votes[0] ?? null;
     // The newest posting, but a copy that knows its due date beats one that

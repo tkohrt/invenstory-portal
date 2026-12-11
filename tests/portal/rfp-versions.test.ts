@@ -115,3 +115,18 @@ describe("eligibility from the newest posting (D10)", () => {
     expect(out[0].checks).toEqual([]);
   });
 });
+
+describe("patch D15: a newer posting whose deadline has passed", () => {
+  const now = new Date("2026-12-11T15:00:00Z");
+  const row = { noticeId: "old", solicitation: "W50S6X26Q0008", agency: "DEPT OF DEFENSE", url: "https://sam.gov/opp/old/view", firstSeenAt: "2026-11-17T00:00:00Z", clientTriage: null, dueAt: "2029-07-27T03:59:00Z" };
+  const posting = new Map([[row, { id: "old", solicitation: row.solicitation, agency: row.agency, url: row.url, postedAt: "2026-07-15T13:30:00Z", dueAt: row.dueAt }]]);
+  it("drops the RFP, whatever date the older posting carries", () => {
+    const newer = { id: "new", solicitation: row.solicitation, agency: row.agency, url: "https://sam.gov/opp/new/view", postedAt: "2026-08-24T15:26:00Z", dueAt: "2026-09-01T16:00:00Z" };
+    expect(oneRowPerRfp([row], posting, [newer], { now })).toEqual([]);
+  });
+  it("keeps it when the newer posting is still open or states no deadline", () => {
+    const open = { id: "new", solicitation: row.solicitation, agency: row.agency, url: "https://sam.gov/opp/new/view", postedAt: "2026-08-24T15:26:00Z", dueAt: "2027-01-15T16:00:00Z" };
+    expect(oneRowPerRfp([row], posting, [open], { now })).toHaveLength(1);
+    expect(oneRowPerRfp([row], posting, [{ ...open, dueAt: null }], { now })).toHaveLength(1);
+  });
+});

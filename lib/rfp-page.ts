@@ -130,7 +130,7 @@ export function renderRfpPage(view: RfpView, links: PageLinks): string {
 ${voteNote(r.triage, links)}
 ${v.portal.loginNote ? `<div class="note">${t(v.portal.loginNote)}</div>` : ""}
 <h2>Why it may fit</h2>
-<div class="fit">${fitLine}${t(toYou(r.rationale ?? "No reason was recorded."))}${r.clientQuote ? `<div class="cred" style="margin-top:6px">From your profile: &ldquo;${t(r.clientQuote)}&rdquo;</div>` : ""}</div>
+<div class="fit">${fitLine}${t(toYou(r.rationale ?? "No reason was recorded.", v.client))}${r.clientQuote ? `<div class="cred" style="margin-top:6px">From your profile: &ldquo;${t(r.clientQuote)}&rdquo;</div>` : ""}</div>
 ${r.checks.length ? `<p style="font-size:14px;margin:10px 0 2px"><b>Check before you bid</b></p><ul>${r.checks.map(c => `<li>${t(c)}</li>`).join("")}</ul>` : ""}
 <h2>The details</h2>
 <table class="facts">${meta.filter(([, val]) => val).map(([k, val]) => `<tr><td>${t(k)}</td><td>${t(val)}</td></tr>`).join("")}</table>

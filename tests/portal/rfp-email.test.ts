@@ -128,6 +128,43 @@ describe("toYou (D11)", () => {
 describe("small D11 details", () => {
   it("adds the year to a due date in another year", () => {
     const i = input([row("far", { fit: "Low", net: null, action: "pass", dueAt: "2027-11-25T15:00:00Z" })]);
-    expect(renderEmail(i, planEmail(i)).html).toContain("Due Nov 25, 2027");
+    // Patch D15: a date this far off is shown as listed, to be confirmed.
+    expect(renderEmail(i, planEmail(i)).html).toContain("Listed as due Nov 25, 2027 (confirm on the source)");
+  });
+  it("keeps the plain wording, with the year, for a nearer date in another year", () => {
+    const i = input([row("near", { fit: "Low", net: null, action: "pass", dueAt: "2027-01-20T21:00:00Z" })]);
+    expect(renderEmail(i, planEmail(i)).html).toContain("Due Jan 20, 2027");
+  });
+});
+
+import { onlyClientVotes, cutTitle } from "@/lib/rfp-email";
+describe("patch D15: what a client reads on a first email", () => {
+  it.each([
+    ["which directly matches the client's core offerings that they have demonstrably shipped for multiple clients.",
+      "which directly matches your core offerings that you have demonstrably shipped for multiple clients."],
+    ["The client sells campaigns, but podcast advertising is adjacent to their demonstrated creative work rather than a core deliverable they have shipped.",
+      "You sell campaigns, but podcast advertising is adjacent to your demonstrated creative work rather than a core deliverable you have shipped."],
+    ["The agency wants their brand refreshed.", "The agency wants their brand refreshed."],
+    ["This is not a creative project that Underdogs builds.", "This is not a creative project that you build."],
+    ["which the profile explicitly states Underdogs does not lead and would require a partner for", "which the profile explicitly states you do not lead and would require a partner for"],
+    ["a shape mismatch with Underdogs' creative agency deliverables", "a shape mismatch with your creative agency deliverables"],
+    ["not the work Underdogs sells and ships.", "not the work you sell and ship."],
+    ["Underdogs demonstrably sells design.", "You demonstrably sell design."],
+  ])("%s", (a, b) => expect(toYou(a, "Underdogs")).toBe(b));
+  it("leaves the name alone when none is given", () => {
+    expect(toYou("work Underdogs builds")).toBe("work Underdogs builds");
+  });
+  it("shows a Worth a look as the client's only when the client cast it", () => {
+    const rows = [
+      { noticeId: "a", clientTriage: "worth_a_look" }, { noticeId: "b", clientTriage: "worth_a_look" },
+      { noticeId: "c", clientTriage: "not_for_us" }, { noticeId: "d", clientTriage: null },
+    ];
+    expect(onlyClientVotes(rows, new Set(["b"])).map(r => r.clientTriage)).toEqual([null, "worth_a_look", "not_for_us", null]);
+  });
+  it("marks a title SAM cut at 50 characters", () => {
+    const cut = "Department of Energy’s (DOE) Energy Dominance Fina";
+    expect(cut.length).toBe(50);
+    expect(cutTitle(`R--${cut}`, cut)).toBe(`${cut}…`);
+    expect(cutTitle("Navy Band Usher", "Navy Band Usher")).toBe("Navy Band Usher");
   });
 });

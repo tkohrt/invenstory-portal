@@ -6,11 +6,11 @@ import { oneRowPerRfp, type Posting } from "@/lib/rfp-versions";
 // Resend from the same address as the team digest.
 import { db } from "./db";
 import { APP_URL } from "./digest";
-import { feedbackSecret } from "./rfp-feedback";
+import { feedbackSecret, clientOwnVotes } from "./rfp-feedback";
 import { getRfpProfile } from "./rfp-run";
 import { getGovReadiness } from "./gov-readiness";
 import { recipientsFor } from "@/lib/rfp-delivery";
-import { planEmail, renderEmail, isEmpty, publicNoticeUrl, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
+import { planEmail, renderEmail, isEmpty, publicNoticeUrl, onlyClientVotes, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
 import { signFeedback, signView } from "@/lib/rfp-token";
 
 const RESEND_KEY = process.env.RESEND_API_KEY;
@@ -28,7 +28,7 @@ interface Joined {
     posted_at: string | null; description: string | null; notice_type_raw: string | null; set_aside: string | null } | null;
 }
 
-async function gatherRows(tenantId: string): Promise<EmailRow[]> {
+async function gatherRows(tenantId: string, asClient: boolean): Promise<EmailRow[]> {
   const { data, error } = await db.from("rfp_eligible")
     .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, posted_at, description, notice_type_raw, set_aside, rfp_source(license_class))")
     .eq("tenant_id", tenantId).not("fit", "is", null).limit(800);
@@ -55,11 +55,16 @@ async function gatherRows(tenantId: string): Promise<EmailRow[]> {
       firstSeenAt: r.first_seen_at, statedValue: r.stated_value === null ? null : Number(r.stated_value), clientTriage: r.client_triage,
     });
     posting.set(out[out.length - 1], { id: r.notice_id, solicitation: n.solicitation_number, agency: n.agency, url: n.description_url,
-      postedAt: n.posted_at, firstSeenAt: r.first_seen_at, text: n.description, typeRaw: n.notice_type_raw, setAside: n.set_aside });
+      postedAt: n.posted_at, firstSeenAt: r.first_seen_at, text: n.description, typeRaw: n.notice_type_raw, setAside: n.set_aside, dueAt: n.due_at });
   }
   // Patch D10: the client's set-aside statuses, so the newest posting's set-aside can rule an RFP out.
   const gov = await getGovReadiness(tenantId).catch(() => null);
-  return oneRowPerRfp(out, posting, await otherPostings(out), { answers: gov?.answers ?? {} });
+  // Patch D15: in what the client receives, only the client's own Worth a look votes show as theirs.
+  // Done before merging postings, so For Granted's vote on an older posting is not carried forward either.
+  const own = asClient ? await clientOwnVotes(tenantId).catch(() => new Set<string>()) : null;
+  const rows = own ? onlyClientVotes(out, own) : out;
+  const post = new Map(rows.map((r, k) => [r, posting.get(out[k])!]));
+  return oneRowPerRfp(rows, post, await otherPostings(rows), { answers: gov?.answers ?? {} });
 }
 
 /** Patch D9: every other posting of the same solicitations in the shared index, so a closure notice that was never judged still counts. */
@@ -67,12 +72,12 @@ async function otherPostings(rows: EmailRow[]): Promise<Posting[]> {
   const sols = [...new Set(rows.map(r => r.solicitation).filter((s): s is string => !!s && s.trim().length >= 4))];
   if (!sols.length) return [];
   // tenant-safe: rfp_notice is the shared index, not a tenant table.
-  const { data } = await db.from("rfp_notice").select("notice_id, solicitation_number, agency, description_url, posted_at, first_seen, description, notice_type_raw, set_aside")
+  const { data } = await db.from("rfp_notice").select("notice_id, solicitation_number, agency, description_url, posted_at, first_seen, description, notice_type_raw, set_aside, due_at")
     .in("solicitation_number", sols.slice(0, 200)).limit(1000);
   const shown = new Set(rows.map(r => r.noticeId));
-  return ((data ?? []) as { notice_id: string; solicitation_number: string | null; agency: string | null; description_url: string | null; posted_at: string | null; first_seen: string | null; description: string | null; notice_type_raw: string | null; set_aside: string | null }[])
+  return ((data ?? []) as { notice_id: string; solicitation_number: string | null; agency: string | null; description_url: string | null; posted_at: string | null; first_seen: string | null; description: string | null; notice_type_raw: string | null; set_aside: string | null; due_at: string | null }[])
     .filter(d => !shown.has(d.notice_id))
-    .map(d => ({ id: d.notice_id, solicitation: d.solicitation_number, agency: d.agency, url: d.description_url, postedAt: d.posted_at, firstSeenAt: d.first_seen, text: d.description, typeRaw: d.notice_type_raw, setAside: d.set_aside }));
+    .map(d => ({ id: d.notice_id, solicitation: d.solicitation_number, agency: d.agency, url: d.description_url, postedAt: d.posted_at, firstSeenAt: d.first_seen, text: d.description, typeRaw: d.notice_type_raw, setAside: d.set_aside, dueAt: d.due_at }));
 }
 
 
@@ -120,7 +125,8 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   const finish = (patch: Record<string, unknown>) => db.from("rfp_email").update(patch).eq("tenant_id", tenantId).eq("id", emailId);
 
   let rows: EmailRow[];
-  try { rows = await gatherRows(tenantId); } catch (e) {
+  // A preview shows what the client would get, so it follows the client's rule too.
+  try { rows = await gatherRows(tenantId, who.kind !== "internal"); } catch (e) {
     await finish({ error: String(e).slice(0, 500) });
     return { ok: false, status: "failed", message: "The results could not be read." };
   }

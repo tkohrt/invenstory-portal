@@ -165,7 +165,7 @@ const SHOWABLE = new Set(["public_data", "public_record"]);
  * this client's scan produced, is known only from an aggregator (T2), comes
  * from a source whose terms bar showing it, or was ruled out by For Granted.
  */
-export async function rfpPageData(tenantId: string, noticeId: string): Promise<RfpPageData | null> {
+export async function rfpPageData(tenantId: string, noticeId: string, opts: { viewerEmailId?: string | null } = {}): Promise<RfpPageData | null> {
   const { data: e } = await db.from("rfp_eligible")
     .select("fit, net, rationale, evidence, gate_checks, client_triage, admin_triage, rfp_notice(id, title, agency, office, solicitation_number, notice_type, posted_at, due_at, due_date_only, description, description_url, attachments, set_aside, place_of_performance, evidence_tier, raw, rfp_source(license_class))")
     .eq("tenant_id", tenantId).eq("notice_id", noticeId).maybeSingle();
@@ -187,6 +187,19 @@ export async function rfpPageData(tenantId: string, noticeId: string): Promise<R
   const pop = n.place_of_performance ?? {};
   const place = [pop.city, pop.state, pop.zip].filter(x => typeof x === "string" && x).join(", ") || null;
   const url = n.description_url ? n.description_url.replace(/^https:\/\/sam\.gov\/workspace\/contract\/opp\//, "https://sam.gov/opp/") : null;
+  // Patch D15: a Worth a look that For Granted cast on a review copy is not shown as the client's,
+  // unless the page was opened from a For Granted review copy.
+  let triage = row.client_triage;
+  if (triage === "worth_a_look") {
+    const { data: ed } = opts.viewerEmailId
+      ? await db.from("rfp_email").select("kind").eq("tenant_id", tenantId).eq("id", opts.viewerEmailId).maybeSingle()
+      : { data: null };
+    if ((ed as { kind: string } | null)?.kind !== "internal") {
+      const { clientOwnVotes } = await import("./rfp-feedback");
+      const own = await clientOwnVotes(tenantId).catch(() => new Set<string>());
+      if (!own.has(noticeId)) triage = null;
+    }
+  }
   const buyers = await listBuyers() ?? [];
   const buyer = buyerForAgency(n.agency, buyers);
   const [facts, notes] = buyer ? await Promise.all([factsFor([buyer.id]), clientNotesFor(tenantId, buyer)]) : [[], []];
@@ -201,7 +214,7 @@ export async function rfpPageData(tenantId: string, noticeId: string): Promise<R
     result: {
       fit: row.fit, net: row.net, rationale: row.rationale?.replace(/\s*\(quotes not found word for word\)$/, "") ?? null,
       checks: (row.gate_checks ?? []).filter(c => c.gate !== "note").map(c => c.reason).slice(0, 6),
-      clientQuote: (row.evidence ?? []).find(x => x.from === "client")?.text ?? null, triage: row.client_triage,
+      clientQuote: (row.evidence ?? []).find(x => x.from === "client")?.text ?? null, triage,
     },
     buyer, facts, notes, portal: portalOf(url),
   };
