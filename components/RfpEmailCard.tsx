@@ -111,7 +111,9 @@ export default function RfpEmailCard({ tenantId, delivery, editions, tally }: {
               <span className={`gov-dot ${e.status === "sent" ? "answered" : e.status === "empty" ? "unanswered" : "tbc"}`} aria-hidden />
               <span className="gov-gate-name">{when(e.sent_at)}</span>
               <span className="gov-gate-state">{e.kind}, {e.status}</span>
-              <span className="gov-gate-line">{e.status === "empty" ? "Nothing new to send." : `${e.counts.best ?? 0} best, ${e.counts.wide ?? 0} wide, ${e.counts.due ?? 0} due soon, ${e.counts.early ?? 0} early warnings`}{e.recipients.length ? ` · ${e.recipients.length} recipient${e.recipients.length === 1 ? "" : "s"}` : ""}</span>
+              <span className="gov-gate-line">{e.status === "empty" ? "Nothing new to send." : ("medium" in e.counts
+                ? `${e.counts.best ?? 0} best (${e.counts.top ?? 0} top), ${e.counts.medium ?? 0} medium, ${e.counts.low ?? 0} low, ${e.counts.early ?? 0} early warnings`
+                : `${e.counts.best ?? 0} best, ${e.counts.wide ?? 0} wide, ${e.counts.due ?? 0} due soon, ${e.counts.early ?? 0} early warnings`)}{e.recipients.length ? ` · ${e.recipients.length} recipient${e.recipients.length === 1 ? "" : "s"}` : ""}</span>
             </li>
           ))}
         </ul>

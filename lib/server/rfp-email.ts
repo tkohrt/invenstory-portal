@@ -31,7 +31,7 @@ interface Joined {
 async function gatherRows(tenantId: string): Promise<EmailRow[]> {
   const { data, error } = await db.from("rfp_eligible")
     .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, posted_at, description, notice_type_raw, set_aside, rfp_source(license_class))")
-    .eq("tenant_id", tenantId).not("net", "is", null).limit(500);
+    .eq("tenant_id", tenantId).not("fit", "is", null).limit(800);
   if (error) throw new Error(`Results could not be read: ${error.message}`);
   const out: EmailRow[] = [];
   const posting = new Map<EmailRow, Posting>();
@@ -76,6 +76,13 @@ async function otherPostings(rows: EmailRow[]): Promise<Posting[]> {
 }
 
 
+/** Patch D11: open notices the rules set aside for this client before any fit was judged. */
+async function countAlsoReviewed(tenantId: string, now: Date): Promise<number> {
+  const { count } = await db.from("rfp_eligible").select("notice_id, rfp_notice!inner(due_at)", { count: "exact", head: true })
+    .eq("tenant_id", tenantId).is("fit", null).or(`due_at.is.null,due_at.gt.${now.toISOString()}`, { referencedTable: "rfp_notice" });
+  return count ?? 0;
+}
+
 async function gatherWatches(tenantId: string): Promise<EmailWatch[]> {
   const { data } = await db.from("rfp_watch").select("org, item, next_window, monitor_url").eq("tenant_id", tenantId).eq("kind", "cycle").limit(300);
   return ((data ?? []) as { org: string; item: string | null; next_window: string | null; monitor_url: string | null }[])
@@ -96,8 +103,10 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   // tenant-safe: one tenant row by id.
   const { data: t } = await db.from("tenant").select("name").eq("id", tenantId).maybeSingle();
   const client = (t as { name: string } | null)?.name ?? "your organization";
-  // "New" is new since the last edition the client (or the review gate) actually received.
-  const { data: last } = await db.from("rfp_email").select("sent_at").eq("tenant_id", tenantId).in("kind", ["client", "internal"]).eq("status", "sent")
+  // "New" is new since the last edition THIS audience received (patch D11): the
+  // client's first email treats everything as new, however many review
+  // editions For Granted saw before it.
+  const { data: last } = await db.from("rfp_email").select("sent_at").eq("tenant_id", tenantId).in("kind", who.kind === "client" ? ["client"] : ["internal"]).eq("status", "sent")
     .order("sent_at", { ascending: false }).limit(1).maybeSingle();
   const lastSentAt = (last as { sent_at: string } | null)?.sent_at ?? null;
 
@@ -117,7 +126,7 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   }
   const secret = feedbackSecret();
   const input = {
-    client, today: now, lastSentAt, rows, watches: await gatherWatches(tenantId), portalUrl: APP_URL,
+    client, today: now, lastSentAt, rows, watches: await gatherWatches(tenantId), portalUrl: APP_URL, alsoReviewed: await countAlsoReviewed(tenantId, now),
     link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") =>
       `${APP_URL}/api/rfp/feedback?t=${encodeURIComponent(signFeedback(secret, { tenantId, noticeId, verdict, emailId: who.kind === "preview" ? null : emailId }, now))}`,
     // Patch D3: the private RFP page, signed for this client and notice.
@@ -127,7 +136,7 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   const plan = planEmail(input);
   if (isEmpty(plan)) {
     await finish({ subject: "(nothing new)", status: "empty" });
-    return { ok: true, status: "empty", message: "Nothing new to send: no new results, nothing due within 14 days, no windows opening soon.", emailId };
+    return { ok: true, status: "empty", message: "Nothing to send: no open results and no windows opening soon.", emailId };
   }
   const r = renderEmail(input, plan);
   const subject = who.kind === "client" ? r.subject : `[${who.kind === "preview" ? "Preview" : "Review before the client sees it"}] ${r.subject}`;
@@ -151,8 +160,8 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
     await db.from("rfp_profile").update({ email_internal_left: Math.max(0, prof.delivery.internalLeft - 1) }).eq("tenant_id", tenantId);
   }
   await db.from("audit_log").insert({ actor_user_id: opts.userId ?? null, tenant_id: tenantId, action: "rfp_email",
-    detail: `${who.kind} ${sent ? "sent" : "failed"} to ${who.to.length + who.cc.length}; best ${r.counts.best}, wide ${r.counts.wide}, due ${r.counts.due}, early ${r.counts.early}` });
+    detail: `${who.kind} ${sent ? "sent" : "failed"} to ${who.to.length + who.cc.length}; best ${r.counts.best} (top ${r.counts.top}), medium ${r.counts.medium}, low ${r.counts.low}, new ${r.counts.new}, early ${r.counts.early}` });
   return sent
-    ? { ok: true, status: "sent", message: `Sent (${who.kind}): ${r.counts.best} best fits, ${r.counts.wide} wide net, ${r.counts.due} due soon, ${r.counts.early} early warnings.`, emailId, counts: r.counts }
+    ? { ok: true, status: "sent", message: `Sent (${who.kind}): ${r.counts.best} best fits (${r.counts.top} top picks), ${r.counts.medium} medium, ${r.counts.low} low, ${r.counts.early} early warnings.`, emailId, counts: r.counts }
     : { ok: false, status: "failed", message: `The email did not send. ${err ?? ""}`.trim(), emailId };
 }

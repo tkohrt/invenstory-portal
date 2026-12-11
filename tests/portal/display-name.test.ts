@@ -40,26 +40,21 @@ const input = (rows: EmailRow[]): EmailInput => ({
   link: (id, v) => `https://x/f/${id}/${v}`, portalUrl: "https://portal.forgranted.com",
 });
 
-describe("Top actions (patch D4)", () => {
-  it("is left out of an edition with five or fewer opportunities", () => {
-    const i = input([row(1), row(2), row(3)]);
-    const p = planEmail(i);
-    expect(p.top).toEqual([]);
-    const e = renderEmail(i, p);
-    expect(e.html).not.toContain("Top actions");
-    expect(e.text).not.toContain("TOP ACTIONS");
-  });
-  it("shows on a busy edition", () => {
-    const i = input([1, 2, 3, 4, 5, 6].map(k => row(k)));
-    const p = planEmail(i);
-    expect(p.top).toHaveLength(3);
-    expect(renderEmail(i, p).html).toContain("Top actions");
-  });
+describe("the email (patch D4)", () => {
   it("renders agency names and titles readably", () => {
     const i = input([row(1)]);
     const e = renderEmail(i, planEmail(i));
     expect(e.html).toContain("Department of the Interior");
     expect(e.html).not.toContain("INTERIOR, DEPARTMENT");
     expect(e.text).toContain("Notice 1 (Department of the Interior)");
+  });
+});
+
+describe("SAM title codes (D11)", () => {
+  it("drops the product and service code in front of a title", () => {
+    expect(displayTitle("R--Department of Energy's (DOE) Energy Dominance Financing")).toBe("Department of Energy's (DOE) Energy Dominance Financing");
+    expect(displayTitle("Z2DA--REPAIR BLDG 12")).toBe("Repair Bldg 12");
+    expect(displayTitle("9905--Equipment - Main Lobby Wayfinding Signage")).toBe("Equipment - Main Lobby Wayfinding Signage");
+    expect(displayTitle("T-SHIRTS FOR 250TH ANNIVERSARY")).toBe("T-Shirts for 250th Anniversary");
   });
 });

@@ -72,5 +72,7 @@ export function displayTitle(s: string): string;
 export function displayTitle(s: string | null | undefined): string | null;
 export function displayTitle(s: string | null | undefined): string | null {
   if (s == null) return null;
+  // Patch D11: SAM's product and service code in front of a title ("R--", "Z2DA--", "9905--") means nothing to a reader.
+  s = s.replace(/^\s*[A-Z0-9]{1,4}\s*--\s*/, "");
   return hasLower(s) || !/[A-Z]{2}/.test(s) ? s : titleCase(s.trim());
 }

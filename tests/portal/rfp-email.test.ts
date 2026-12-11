@@ -15,22 +15,21 @@ const input = (rows: EmailRow[], o: Partial<EmailInput> = {}): EmailInput => ({
 });
 
 describe("planEmail", () => {
-  it("puts new rows in Best or Wide, soonest first; old ones only when due soon", () => {
+  it("carries everything open by fit, soonest first, and tags what is new (D11)", () => {
     const p = planEmail(input([
-      row("a", { dueAt: "2026-12-20T17:00:00Z" }), row("b"), row("c", { net: "wide", fit: "Low", action: "pass" }),
-      row("old-soon", { firstSeenAt: "2026-11-01T00:00:00Z", dueAt: "2026-12-12T17:00:00Z" }),
-      row("old-late", { firstSeenAt: "2026-11-01T00:00:00Z" }),
+      row("a", { dueAt: "2026-12-20T17:00:00Z" }), row("b"), row("m", { fit: "Medium", net: "wide" }), row("l", { fit: "Low", net: null, action: "pass" }),
+      row("old", { firstSeenAt: "2026-11-01T00:00:00Z", dueAt: "2027-02-01T17:00:00Z" }),
     ]));
-    expect(p.best.map(r => r.noticeId)).toEqual(["a", "b"]);
-    expect(p.wide.map(r => r.noticeId)).toEqual(["c"]);
-    expect(p.due.map(r => r.noticeId)).toEqual(["old-soon"]);
-    expect(p.top).toEqual([]); // D4: four opportunities is not a busy edition
+    expect(p.best.map(r => r.noticeId)).toEqual(["a", "b", "old"]);
+    expect(p.medium.map(r => r.noticeId)).toEqual(["m"]);
+    expect(p.low.map(r => r.noticeId)).toEqual(["l"]);
+    expect(p.newIds).not.toContain("old");
     expect(p.monday).toBe(true);
   });
-  it("leaves out what was turned down, has no link, is past due or is not shown", () => {
+  it("leaves out what was turned down, has no link, is past due or was never judged", () => {
     const p = planEmail(input([
       row("no", { clientTriage: "not_for_us" }), row("nolink", { url: null }),
-      row("past", { dueAt: "2026-12-01T00:00:00Z" }), row("hidden", { net: null }),
+      row("past", { dueAt: "2026-12-01T00:00:00Z" }), row("unjudged", { fit: null, net: null }),
     ]));
     expect(isEmpty(p)).toBe(true);
   });
@@ -48,7 +47,7 @@ describe("planEmail", () => {
 });
 
 describe("renderEmail", () => {
-  it("escapes notice text, links the issuer, and carries both buttons per row", () => {
+  it("escapes notice text, links the issuer, and carries both votes per row", () => {
     const i = input([row("a", { title: "<script>x</script> & Co", url: "javascript:alert(1)" }), row("b", { clientQuote: "We build brands" })]);
     const r = renderEmail(i, planEmail({ ...i, rows: i.rows.map(x => x.noticeId === "a" ? { ...x, url: "https://ok.gov/a" } : x) }));
     expect(r.html).not.toContain("<script>x");
@@ -57,7 +56,7 @@ describe("renderEmail", () => {
     expect(r.html.match(/Worth a look<\/a>/g)).toHaveLength(2);
     expect(r.html.match(/Not for us<\/a>/g)).toHaveLength(2);
     expect(r.html).toContain("We build brands");
-    expect(r.subject).toBe("RFPs for Underdogs, Monday, December 7: 2 best fits, 0 on the wide net");
+    expect(r.subject).toBe("RFPs for Underdogs, Monday, December 7: 2 best fits, 0 medium, 0 low");
     expect(r.noticeIds).toEqual(["a", "b"]);
     expect(r.text).toContain("Worth a look: https://portal.example");
   });
@@ -70,5 +69,65 @@ describe("renderEmail", () => {
     expect(dueLine({ dueAt: "2026-12-08T17:00:00Z", dueDateOnly: false }, today)).toBe("Due Dec 8, 12:00 PM ET (tomorrow)");
     expect(dueLine({ dueAt: "2026-12-18T00:00:00Z", dueDateOnly: true }, today)).toBe("Due Dec 18 (in 11 days)");
     expect(dueLine({ dueAt: null, dueDateOnly: false }, today)).toBe("No due date stated");
+  });
+});
+
+describe("the D11 layout", () => {
+  const rich = () => input([
+    row("tri", { dueAt: "2026-12-18T22:00:00Z" }),                                  // 11 days: top pick, yellow
+    row("cle", { dueAt: "2027-01-20T21:00:00Z" }),                                  // 44 days: top pick, no tag
+    row("gnma", { dueAt: "2026-12-15T19:00:00Z", checks: ["SAM.gov registration has not been confirmed."] }), // High, not top
+    row("soon", { dueAt: "2026-12-10T19:00:00Z" }),                                 // 3 days: too soon to be a top pick
+    row("kiosk", { fit: "Medium", dueAt: "2026-12-30T21:00:00Z", rationale: "The client sells design." }),     // 23 days: blue
+    ...Array.from({ length: 17 }, (_, k) => row(`low${k}`, { fit: "Low", net: null, action: "pass", title: `Low ${k}` })),
+  ], { alsoReviewed: 42 });
+  it("picks top picks: High, nothing to check, five or more days, at most three", () => {
+    const p = planEmail(rich());
+    expect(p.topIds).toEqual(["tri", "cle"]);
+    expect(p.best.slice(0, 2).map(r => r.noticeId)).toEqual(["tri", "cle"]);
+  });
+  it("outlines top picks in gold with a starred label, and no star by the title", () => {
+    const r = renderEmail(rich(), planEmail(rich()));
+    expect(r.html.match(/border:2px solid #d4a72c/g)).toHaveLength(2);
+    expect(r.html.match(/&#9733; TOP PICK/g)).toHaveLength(2);
+    expect(r.html).not.toMatch(/&#9733;\s*<a /);
+  });
+  it("tags yellow within 14 days and blue within 30", () => {
+    const r = renderEmail(rich(), planEmail(rich()));
+    expect(r.html).toMatch(/background:#fff1b8[^>]*>Due in 8 days</);
+    expect(r.html).toMatch(/background:#e3f0fb[^>]*>Due in 23 days</);
+  });
+  it("gives Medium all four buttons and Low only the two votes, capped at 15 with a link", () => {
+    const r = renderEmail(rich(), planEmail(rich()));
+    expect(r.html.match(/Open the RFP source<\/a>/g)).toHaveLength(5); // 4 High + 1 Medium
+    expect(r.counts).toMatchObject({ best: 4, medium: 1, low: 17, top: 2 });
+    expect(r.html).toContain("And 2 more low fits.");
+    expect(r.html).toContain("We also checked <b>42</b> more open notices");
+  });
+  it("has no Top actions or Due within 14 days section, and speaks to the client as you", () => {
+    const r = renderEmail(rich(), planEmail(rich()));
+    expect(r.html).not.toContain("Top actions");
+    expect(r.html).not.toContain("Due within 14 days");
+    expect(r.html).toContain("You sell design.");
+  });
+});
+
+import { toYou } from "@/lib/rfp-email";
+describe("toYou (D11)", () => {
+  it.each([
+    ["The client sells design.", "You sell design."],
+    ["The client demonstrably sells marketing strategy and has shipped airport work.", "You demonstrably sell marketing strategy and have shipped airport work."],
+    ["the client has no demonstrated experience", "you have no demonstrated experience"],
+    ["which directly matches the client's core offerings", "which directly matches your core offerings"],
+    ["The client is a small agency", "You are a small agency"],
+    ["work the client focuses on", "work you focus on"],
+    ["for the client.", "for you."],
+  ])("%s", (a, b) => expect(toYou(a)).toBe(b));
+});
+
+describe("small D11 details", () => {
+  it("adds the year to a due date in another year", () => {
+    const i = input([row("far", { fit: "Low", net: null, action: "pass", dueAt: "2027-11-25T15:00:00Z" })]);
+    expect(renderEmail(i, planEmail(i)).html).toContain("Due Nov 25, 2027");
   });
 });
