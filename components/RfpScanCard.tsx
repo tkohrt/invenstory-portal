@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { saveRfpProfileAction } from "@/lib/server/rfp-actions";
-import { profileProblem, cleanRfpProfile, DEAL_BREAKERS, DEAL_BREAKER_KEYS, STATES, type RfpProfile, type DealBreaker, type DealBreakerKey, type DealBreakerMode } from "@/lib/rfp-profile";
+import { profileProblem, cleanRfpProfile, parseKeywords, MAX_KEYWORDS, DEAL_BREAKERS, DEAL_BREAKER_KEYS, STATES, type RfpProfile, type DealBreaker, type DealBreakerKey, type DealBreakerMode } from "@/lib/rfp-profile";
 import { BUCKET_LABEL, type Bucket } from "@/lib/rfp-rubric";
 import type { RfpRunResult } from "@/lib/server/rfp-run";
 
@@ -49,6 +49,8 @@ export default function RfpScanCard({ tenantId, profile, available, expanded = t
   const saved = cleanRfpProfile(expanded ? { ...profile, dealBreakers: profile.dealBreakers.filter(b => b.mode !== "off") }
     : { capabilities: profile.capabilities, naics: profile.naics, keywords: profile.keywords });
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  // Patch D12: say so when the box holds more than the limit keeps (it used to drop them silently).
+  const kwTyped = parseKeywords(kw, 1000).length;
   const problem = profileProblem(saved);
 
   const save = async () => {
@@ -100,6 +102,7 @@ export default function RfpScanCard({ tenantId, profile, available, expanded = t
         <div className="fe-field"><label htmlFor="rfp-kw">Keywords (one per line)</label>
           <textarea id="rfp-kw" rows={3} value={kw} onChange={e => setKw(e.target.value)} placeholder={"artificial intelligence\nsoftware development"} />
           <div className="gov-stamp">{draft.keywords.length} keyword{draft.keywords.length === 1 ? "" : "s"}</div>
+          {kwTyped > MAX_KEYWORDS && <div className="gov-warn soft" role="status">Only the first {MAX_KEYWORDS} keywords are kept. The last {kwTyped - MAX_KEYWORDS} in this box will not be saved; remove some, or put the most important first.</div>}
         </div>
       </div>
       {expanded && (<>
@@ -136,20 +139,20 @@ export default function RfpScanCard({ tenantId, profile, available, expanded = t
         </div>
         <div className="fe-field"><label>Deal-breakers</label>
           <p className="gov-stamp" style={{ marginTop: 0 }}>Read from each notice&rsquo;s own words. &ldquo;Check&rdquo; flags it and never rules it out; &ldquo;Fail&rdquo; rules it out only when the client is known to fall short.</p>
-          <ul className="gov-gates">
+          <ul className="rfp-breakers">
             {breakers.map(b => (
-              <li key={b.key} style={{ flexWrap: "wrap" }}>
-                <span className="gov-gate-name" style={{ minWidth: 280 }}>{DEAL_BREAKERS[b.key].label}</span>
+              <li key={b.key}>
+                <span className="rfp-br-name">{DEAL_BREAKERS[b.key].label}</span>
                 <select value={b.mode} onChange={e => setBreaker(b.key, { mode: e.target.value as DealBreakerMode })} aria-label={`${DEAL_BREAKERS[b.key].label}: how to treat it`}>
                   <option value="off">Ignore</option><option value="check">Check</option><option value="fail">Fail</option>
                 </select>
                 {DEAL_BREAKERS[b.key].threshold && b.mode !== "off" && (
-                  <input style={{ width: 120 }} value={b.threshold?.toString() ?? ""} placeholder="Unknown"
+                  <input className="rfp-br-num" value={b.threshold?.toString() ?? ""} placeholder="Unknown"
                     title={DEAL_BREAKERS[b.key].threshold!} aria-label={DEAL_BREAKERS[b.key].threshold!}
                     onChange={e => setBreaker(b.key, { threshold: e.target.value.trim() ? Number(e.target.value.replace(/[$,\s]/g, "")) || null : null })} />
                 )}
                 {b.mode !== "off" && (
-                  <input style={{ flex: 1, minWidth: 200 }} value={b.note} placeholder="Note shown with the flag (optional)"
+                  <input className="rfp-br-note" value={b.note} placeholder="Note shown with the flag (optional)"
                     onChange={e => setBreaker(b.key, { note: e.target.value })} aria-label="Note" />
                 )}
               </li>

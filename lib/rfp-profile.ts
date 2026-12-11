@@ -50,7 +50,9 @@ export const EMPTY_RFP_PROFILE: RfpProfile = {
 };
 
 export const CAPABILITIES_MAX = 6000;
-const MAX_CODES = 20, MAX_KEYWORDS = 30, MAX_SECTORS = 15;
+/** Raised from 30 on 11 Dec 2026 (patch D12): a full-service agency's profile needed 42. The candidate pull matches them as one pattern (0105), so more keywords cost little. */
+export const MAX_KEYWORDS = 60;
+const MAX_CODES = 20, MAX_SECTORS = 15;
 
 /** NAICS codes from free text: any run of 2 to 6 digits, deduplicated, in order. */
 export function parseNaics(raw: string | string[] | null | undefined): string[] {

@@ -21,7 +21,7 @@ describe("parseKeywords", () => {
   });
   it("caps length and count", () => {
     expect(parseKeywords("x".repeat(100))[0]).toHaveLength(60);
-    expect(parseKeywords(Array.from({ length: 40 }, (_, i) => `keyword ${i}`))).toHaveLength(30);
+    expect(parseKeywords(Array.from({ length: 80 }, (_, i) => `keyword ${i}`))).toHaveLength(60);
   });
 });
 

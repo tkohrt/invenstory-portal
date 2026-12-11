@@ -2784,3 +2784,13 @@ button.cite:focus-visible{outline:2px solid #1f4d2e}
 .gov-gate-state{color:#5b6170}
 .gov-gate-line{color:var(--muted)}
 @media (max-width:640px){.gov-gates li{grid-template-columns:10px 1fr}.gov-gate-state,.gov-gate-line{grid-column:2}}
+/* RFP scan card, deal-breaker rows (patch D12, 11 Dec 2026). Their own layout:
+   .gov-gates li is a four-column grid for status rows (dot, name, state, line),
+   and it put each label in the 10px dot column, under its own controls. */
+.rfp-breakers{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;font-size:13px}
+.rfp-breakers li{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.rfp-br-name{flex:0 0 280px;font-weight:600;color:var(--ink)}
+.fe-field .rfp-breakers select{flex:0 0 110px;width:110px}
+.fe-field .rfp-breakers .rfp-br-num{flex:0 0 120px;width:120px}
+.fe-field .rfp-breakers .rfp-br-note{flex:1 1 220px;width:auto;max-width:none;min-width:200px}
+@media (max-width:640px){.rfp-br-name{flex:1 1 100%}}
