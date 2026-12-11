@@ -98,6 +98,15 @@ const ACTION_LINE: Record<string, string> = {
 export const actionLine = (a: string) => ACTION_LINE[a] ?? "Take a look";
 const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
 
+// Patch D9: the For Granted monogram, centered at the top. Hosted on the
+// portal (public/forgranted-logo.png, 255x275), sized for retina; the alt
+// text stands in when a mail app holds images back.
+export function logoHtml(portalUrl: string): string {
+  const base = safeUrl(portalUrl);
+  if (!base) return "";
+  return `<div style="text-align:center;margin:0 0 14px"><img src="${esc(base.replace(/\/$/, ""))}/forgranted-logo.png" width="52" height="56" alt="For Granted" style="display:inline-block;width:52px;height:56px;border:0"/></div>`;
+}
+
 // Patch D8: the two votes read at a glance, green up and red down.
 export const VOTE_GREEN = "#1e7b3c", VOTE_RED = "#b42318";
 const BTN = "display:inline-block;padding:7px 14px;border-radius:6px;font-size:13px;text-decoration:none;margin:0 8px 6px 0";
@@ -151,6 +160,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   const early = p.early.map(w => `<tr><td style="padding:8px 0;border-top:1px solid #e6e6e6;font-size:13px"><b>${esc(w.org)}</b>${w.item ? `: ${esc(w.item)}` : ""}<br/>Window expected around ${esc(w.opens)}${safeUrl(w.monitorUrl) ? ` · <a href="${esc(safeUrl(w.monitorUrl)!)}" style="color:#1f4d2e">where it will post</a>` : ""}</td></tr>`).join("");
   const html = `<!doctype html><html><body style="margin:0;padding:0;background:#fafaf7">
 <div style="max-width:640px;margin:0 auto;padding:24px 20px;font-family:Helvetica,Arial,sans-serif;color:#1d1d1d">
+  ${logoHtml(i.portalUrl)}
   <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
   <h1 style="font-size:21px;margin:6px 0 4px">Government RFPs for ${esc(i.client)}</h1>
   <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Each title opens the RFP itself. <b>For Granted overview</b> gives the details, the documents and the buyer in one place. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: we see every vote and use it to tune your search.</p>

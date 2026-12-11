@@ -1,4 +1,5 @@
 import "server-only";
+import { oneRowPerRfp, type Posting } from "@/lib/rfp-versions";
 // The client's RFP email: gather, plan, render, send, record (patch B of the
 // Underdogs sprint, 1 Dec 2026). What goes in and how it reads is pure
 // (lib/rfp-email.ts); who it goes to is pure (lib/rfp-delivery.ts). Sent with
@@ -22,15 +23,17 @@ interface Joined {
   evidence: { from: string; text: string }[] | null; gate_checks: { gate: string; reason: string }[] | null;
   first_seen_at: string; stated_value: number | null; client_triage: string | null;
   rfp_notice: { title: string; agency: string | null; due_at: string | null; due_date_only: boolean | null; description_url: string | null;
-    solicitation_number: string | null; raw: Record<string, unknown> | null; rfp_source: { license_class: string } | null } | null;
+    solicitation_number: string | null; raw: Record<string, unknown> | null; rfp_source: { license_class: string } | null;
+    posted_at: string | null; description: string | null; notice_type_raw: string | null } | null;
 }
 
 async function gatherRows(tenantId: string): Promise<EmailRow[]> {
   const { data, error } = await db.from("rfp_eligible")
-    .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, rfp_source(license_class))")
+    .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, posted_at, description, notice_type_raw, rfp_source(license_class))")
     .eq("tenant_id", tenantId).not("net", "is", null).limit(500);
   if (error) throw new Error(`Results could not be read: ${error.message}`);
   const out: EmailRow[] = [];
+  const posting = new Map<EmailRow, Posting>();
   for (const r of (data ?? []) as unknown as Joined[]) {
     const n = r.rfp_notice;
     if (!n || !SHOWABLE.has(n.rfp_source?.license_class ?? "")) continue;
@@ -47,9 +50,25 @@ async function gatherRows(tenantId: string): Promise<EmailRow[]> {
       scoutNote: checks.find(c => c.gate === "note" && c.reason.startsWith("Seen by the RFP Scout"))?.reason ?? null,
       firstSeenAt: r.first_seen_at, statedValue: r.stated_value === null ? null : Number(r.stated_value), clientTriage: r.client_triage,
     });
+    posting.set(out[out.length - 1], { id: r.notice_id, solicitation: n.solicitation_number, agency: n.agency, url: n.description_url,
+      postedAt: n.posted_at, firstSeenAt: r.first_seen_at, text: n.description, typeRaw: n.notice_type_raw });
   }
-  return out;
+  return oneRowPerRfp(out, posting, await otherPostings(out));
 }
+
+/** Patch D9: every other posting of the same solicitations in the shared index, so a closure notice that was never judged still counts. */
+async function otherPostings(rows: EmailRow[]): Promise<Posting[]> {
+  const sols = [...new Set(rows.map(r => r.solicitation).filter((s): s is string => !!s && s.trim().length >= 4))];
+  if (!sols.length) return [];
+  // tenant-safe: rfp_notice is the shared index, not a tenant table.
+  const { data } = await db.from("rfp_notice").select("notice_id, solicitation_number, agency, description_url, posted_at, first_seen, description, notice_type_raw")
+    .in("solicitation_number", sols.slice(0, 200)).limit(1000);
+  const shown = new Set(rows.map(r => r.noticeId));
+  return ((data ?? []) as { notice_id: string; solicitation_number: string | null; agency: string | null; description_url: string | null; posted_at: string | null; first_seen: string | null; description: string | null; notice_type_raw: string | null }[])
+    .filter(d => !shown.has(d.notice_id))
+    .map(d => ({ id: d.notice_id, solicitation: d.solicitation_number, agency: d.agency, url: d.description_url, postedAt: d.posted_at, firstSeenAt: d.first_seen, text: d.description, typeRaw: d.notice_type_raw }));
+}
+
 
 async function gatherWatches(tenantId: string): Promise<EmailWatch[]> {
   const { data } = await db.from("rfp_watch").select("org, item, next_window, monitor_url").eq("tenant_id", tenantId).eq("kind", "cycle").limit(300);
