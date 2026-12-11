@@ -33,7 +33,7 @@ export interface PanelDoc {
 type RowResult = { ok: true } | { ok: false; error: string };
 interface Pending { key: string; name: string; state: "uploading" | "failed"; error?: string }
 
-export default function UploadPanel({ fixedLayer, initialLayer = "I", typeTag: typeTagDefault = "", tagsDefault = "", allowLinks = false, showTypePicker = true, docs = [], addLink, onUploaded, onLayerChange, onStagedChange, onSetType, onRemove }: {
+export default function UploadPanel({ fixedLayer, initialLayer = "I", typeTag: typeTagDefault = "", tagsDefault = "", allowLinks = false, showTypePicker = true, docs = [], addLink, onUploaded, onLayerChange, onStagedChange, onUploadingChange, onSetType, onRemove }: {
   /** Onboarding fixes the layer per step; without it the panel shows the layer select. */
   fixedLayer?: "I" | "II" | "III";
   initialLayer?: "I" | "II" | "III";
@@ -54,6 +54,8 @@ export default function UploadPanel({ fixedLayer, initialLayer = "I", typeTag: t
   onLayerChange?: (layer: "I" | "II" | "III") => void;
   /** How many chosen files are waiting to be added, so the page can stop somebody leaving them behind. */
   onStagedChange?: (count: number) => void;
+  /** How many files are on their way up right now (patch D13), so the drawer can stay open until they land. */
+  onUploadingChange?: (count: number) => void;
   /** Setup only (patch 60): change the type of a document that has already arrived. */
   onSetType?: (id: string, type: string | null) => Promise<RowResult>;
   /** Setup only (patch 60): remove a document that has already arrived. Asked for twice on the row. */
@@ -106,6 +108,21 @@ export default function UploadPanel({ fixedLayer, initialLayer = "I", typeTag: t
   useEffect(() => { tell.current = onStagedChange; });
   useEffect(() => { tell.current?.(stagedCount); }, [stagedCount]);
   useEffect(() => () => { tell.current?.(0); }, []);
+
+  // Patch D13 (11 Dec 2026, Shane): an upload carries on after the drawer
+  // closes, but nothing showed it until the document's card appeared, and
+  // leaving the page in that gap lost the file without a word. The panel now
+  // reports uploads in flight, and the browser asks before the page is left.
+  const uploadingCount = pending.filter(p => p.state === "uploading").length;
+  const tellUp = useRef(onUploadingChange);
+  useEffect(() => { tellUp.current = onUploadingChange; });
+  useEffect(() => { tellUp.current?.(uploadingCount); }, [uploadingCount]);
+  useEffect(() => {
+    if (!uploadingCount) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploadingCount]);
 
   const one = async (file: File, typeTag: string, outcome: string) => {
     const key = `${file.name}-${file.size}-${Math.random()}`;

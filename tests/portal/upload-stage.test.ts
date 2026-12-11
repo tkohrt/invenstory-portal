@@ -1,6 +1,6 @@
 // The review list in front of every upload (patch 59).
 import { describe, expect, it } from "vitest";
-import { addLabel, sizeLabel, stageFiles, stageKey, unaddedNotice } from "@/lib/upload-stage";
+import { addLabel, sizeLabel, stageFiles, stageKey, unaddedNotice, uploadingLabel, uploadingNotice } from "@/lib/upload-stage";
 
 const f = (name: string, size = 1000) => ({ name, size });
 
@@ -61,6 +61,12 @@ describe("the words", () => {
   it("says how many files are still waiting", () => {
     expect(unaddedNotice(1)).toBe("1 file is chosen but not added yet.");
     expect(unaddedNotice(4)).toBe("4 files are chosen but not added yet.");
+  });
+  it("says how many files are still on their way up", () => {
+    expect(uploadingLabel(1)).toBe("Uploading 1 file…");
+    expect(uploadingLabel(3)).toBe("Uploading 3 files…");
+    expect(uploadingNotice(1)).toBe("1 file is still uploading.");
+    expect(uploadingNotice(2)).toBe("2 files are still uploading.");
   });
   it("writes sizes a person can read", () => {
     expect(sizeLabel(512)).toBe("512 B");

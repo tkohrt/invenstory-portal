@@ -50,6 +50,14 @@ export const addLabel = (n: number): string => `Add ${n} document${n === 1 ? "" 
 export const unaddedNotice = (n: number): string =>
   n === 1 ? "1 file is chosen but not added yet." : `${n} files are chosen but not added yet.`;
 
+/** The Done button while files are on their way up (patch D13). */
+export const uploadingLabel = (n: number): string =>
+  n === 1 ? "Uploading 1 file…" : `Uploading ${n} files…`;
+
+/** Said when somebody tries to close the drawer with uploads still on their way (patch D13). */
+export const uploadingNotice = (n: number): string =>
+  n === 1 ? "1 file is still uploading." : `${n} files are still uploading.`;
+
 /** A file size a person can read: 840 KB, 3.2 MB. */
 export function sizeLabel(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";

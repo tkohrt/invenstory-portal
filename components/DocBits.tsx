@@ -8,7 +8,7 @@ import { DOC_TYPES } from "@/lib/analysis";
 import { OUTCOMES, asksOutcomeAtUpload, isWinning, parseOutcome } from "@/lib/doc-outcome";
 import { setDocOutcomeAction } from "@/lib/server/doc-outcome-actions";
 import UploadPanel from "./UploadPanel";
-import { unaddedNotice } from "@/lib/upload-stage";
+import { unaddedNotice, uploadingLabel, uploadingNotice } from "@/lib/upload-stage";
 import { addPortalLinkAction } from "@/lib/server/doc-actions";
 import Busy from "./Busy";
 import LivingVoicePrompts from "./LivingVoicePrompts";
@@ -274,15 +274,20 @@ export function UploadDrawer({ tenantName, onClose, onDone, initialLayer, orgTyp
   // onboarding, with the layer select shown. Chosen files wait in a review
   // list until Add is pressed (patch 59), so the drawer stays open for more
   // and closes with Done; Done asks first if files are still waiting.
+  // Patch D13: while files are on their way up, Done says so and waits, and
+  // closing any other way asks first. Before, the drawer closed at once and
+  // nothing showed the upload until the document's card appeared.
   const [layer, setLayer] = useState<"I" | "II" | "III">(initialLayer ?? "I");
   const [waiting, setWaiting] = useState(0);
+  const [uploading, setUploading] = useState(0);
   const [sure, setSure] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   return (
-    <Drawer onClose={onClose}>
+    <Drawer onClose={() => { if (uploading > 0) setLeaving(true); else onClose(); }}>
       <h3>Upload documents</h3>
       <p style={{ color: "var(--muted)", marginTop: 2 }}>Add files to {tenantName}&rsquo;s Inven(s)tory. Choose them, check them, then press Add; reading starts as each one arrives.</p>
       <UploadPanel initialLayer={initialLayer ?? "I"} typeTag={typeTag} allowLinks addLink={addPortalLinkAction}
-        onLayerChange={setLayer} onUploaded={onDone} onStagedChange={setWaiting} />
+        onLayerChange={setLayer} onUploaded={onDone} onStagedChange={setWaiting} onUploadingChange={setUploading} />
       {/* What to say, right where a Layer III file is added (1 Nov 2026). */}
       {layer === "III" && <LivingVoicePrompts orgType={orgType} compact={!voiceOpen} onSaved={() => { onDone(); onClose(); }} />}
       <div className="hint">Text is extracted, chunked, and embedded on upload — the document becomes searchable in seconds.</div>
@@ -295,7 +300,17 @@ export function UploadDrawer({ tenantName, onClose, onDone, initialLayer, orgTyp
           </span>
         </div>
       )}
-      <button className="btn secondary" style={{ marginTop: 10 }} onClick={() => { if (waiting > 0) setSure(true); else onClose(); }}>Done</button>
+      {leaving && uploading > 0 && (
+        <div className="su-unadded" role="alert">
+          <span><b>{uploadingNotice(uploading)}</b> Keep this open until it finishes. Closing now may lose what has not arrived.</span>
+          <span className="su-unadded-btns">
+            <button type="button" className="btn secondary" onClick={() => setLeaving(false)}>Keep waiting</button>
+            <button type="button" className="btn secondary" onClick={onClose}>Close anyway</button>
+          </span>
+        </div>
+      )}
+      <button className="btn secondary" style={{ marginTop: 10, ...(uploading > 0 ? { opacity: 0.65, cursor: "progress" } : {}) }} disabled={uploading > 0} aria-live="polite"
+        onClick={() => { if (waiting > 0) setSure(true); else onClose(); }}>{uploading > 0 ? uploadingLabel(uploading) : "Done"}</button>
     </Drawer>
   );
 }
