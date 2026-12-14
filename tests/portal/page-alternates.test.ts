@@ -50,3 +50,34 @@ describe("statusFailure (D7)", () => {
     expect(statusFailure(404, "", "Try later.")).toBe("That page answered with an error (404). Try later.");
   });
 });
+
+import { saysNothingOpen, emptyForNow } from "@/lib/page-alternates";
+describe("patch D17: a bid page with nothing on it", () => {
+  it.each([
+    "There are currently no projects open for proposal.",
+    "We do not have any requests for proposals at this time. Please check back at a later date.",
+    "Currently, there are no active procurement opportunities.",
+    "No open bids at this time.",
+    "Current Solicitations: none available.",
+  ])("says nothing is open: %s", t => expect(saysNothingOpen(t)).toBe(true));
+  it.each([
+    "RFP 2027-01 Marketing Services. Proposals due January 5, 2027.",
+    "Request for Proposals",
+    "",
+    "No smoking on the premises. Bids are opened publicly every Tuesday.".repeat(12),
+  ])("does not: %s", t => expect(saysNothingOpen(t)).toBe(false));
+
+  const site = (main: string, extra = "") => `<html><body><nav>${"About Visit Exhibits Programs Membership Support Tickets Calendar ".repeat(20)}</nav><main>${main}</main>${extra}<footer>${"Contact Careers Privacy Accessibility Press Hours ".repeat(10)}</footer></body></html>`;
+  it("takes an ordinary page headed for RFPs, with nothing listed, as empty for now", () => {
+    expect(emptyForNow("Request for Proposals\nrfp@cincymuseum.org", site("<h1>Request for Proposals</h1><p>rfp@cincymuseum.org</p>"))).toBe(true);
+  });
+  it("leaves an app shell that draws everything in JavaScript as an error", () => {
+    expect(emptyForNow("Bids", `<html><body><div id="root"></div><script src="/app.js"></script><h1>Bids</h1></body></html>`)).toBe(false);
+  });
+  it("leaves a page whose list may sit in an embedded frame as an error", () => {
+    expect(emptyForNow("Current Bids", site("<h1>Current Bids</h1>", `<iframe src="https://vendor.example/bids"></iframe>`))).toBe(false);
+  });
+  it("is not fooled by a short page about something else", () => {
+    expect(emptyForNow("Welcome to our museum", site("<h1>Welcome to our museum</h1>"))).toBe(false);
+  });
+});

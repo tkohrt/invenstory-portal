@@ -77,3 +77,34 @@ export function wpPageHtml(json: string): { html: string; link: string | null } 
 
 /** True when the body is a feed. */
 export const isFeed = (body: string, type: string) => /xml|rss|atom/.test(type) || /^\s*(<\?xml[^>]*>\s*)?<(rss|feed)\b/i.test(body);
+
+// Patch D17 (14 Dec 2026): a bid page with nothing on it is not a broken page.
+// Three watched pages (Cincinnati State, Franklin County Public Health, the
+// Cincinnati Museum Center) showed "almost no readable text (it may be built
+// in JavaScript)" for two weeks. They read fine; they simply had nothing open.
+
+const LISTING = "(?:rfps?|rfqs?|rfis?|ifbs?|requests? for (?:proposals?|qualifications?|information|bids?)|invitations? (?:to|for) bids?|bids?|quotes?|solicitations?|procurements?|projects?|opportunit(?:y|ies)|postings?|listings?)";
+const NOTHING_OPEN = new RegExp(`\\b(?:no|not (?:have |currently have )?any|there (?:are|is) (?:currently )?no(?:ne)?|none)\\b[^.!?]{0,90}\\b${LISTING}\\b|\\b${LISTING}\\b[^.!?]{0,60}\\b(?:none|not (?:currently )?(?:available|open|posted|accepting))\\b`, "i");
+
+/** The page says, in its own words, that nothing is open ("There are currently no projects open for proposal"). */
+export function saysNothingOpen(plain: string): boolean {
+  const t = plain.replace(/\s+/g, " ").trim();
+  return t.length > 0 && t.length < 600 && NOTHING_OPEN.test(t);
+}
+
+/**
+ * A page too short to be a listing, but plainly a bid page that is empty for
+ * now: either it says so, or it is an ordinary server-built page (its own
+ * menus and footer came with it) headed for RFPs or bids, with no embedded
+ * frame the list could be hiding in. An app shell that draws everything in
+ * JavaScript arrives with almost no words at all, and stays an error.
+ */
+export function emptyForNow(plain: string, html: string): boolean {
+  if (saysNothingOpen(plain)) return true;
+  const words = plain.split(/\s+/).filter(Boolean).length;
+  if (words < 2 || !new RegExp(`\\b${LISTING}\\b`, "i").test(plain)) return false;
+  const body = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, " ");
+  if (/<iframe\b/i.test(body)) return false;
+  const all = body.replace(/<[^>]+>/g, " ").split(/\s+/).filter(w => /[A-Za-z]{2,}/.test(w)).length;
+  return all >= 120;
+}

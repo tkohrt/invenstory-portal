@@ -219,6 +219,26 @@ for <client>", not "Government RFPs for <client>" (Shane: they are not all
 government RFPs; colleges, airports and nonprofits post them too). The subject
 line already read that way.
 
+## Patch D17: an empty bid page is healthy, not unreadable (14 Dec 2026)
+
+Three watched RFP pages (Cincinnati State, Franklin County Public Health, the
+Cincinnati Museum Center) showed "almost no readable text (it may be built in
+JavaScript)" for two weeks. They read fine; nothing was open on them.
+
+- `lib/page-alternates.ts` (pure, tested): `saysNothingOpen(plain)` is a page
+  saying so in its own words; `emptyForNow(plain, html)` also takes a "bare"
+  page: an ordinary server-built page (its menus and footer came with it)
+  headed for RFPs or bids, with no iframe the list could sit in. An app shell
+  arrives with almost no words and stays an error.
+- `readPage(url, instead, { allowEmpty: true })` returns `empty: "stated" |
+  "bare"` after the D7 alternates have been tried. Only `checkPage` (the page
+  watch) asks for it; discovery and Bluesky reads are unchanged.
+- `checkPage`: a "stated" empty page is marked read with no model call. A
+  "bare" one is read once, and again whenever its few words change, so a
+  one-line posting on a short page is never skipped.
+
+No migration.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.

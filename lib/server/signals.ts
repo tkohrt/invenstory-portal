@@ -10,7 +10,7 @@ import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { db } from "./db";
 import { readUrl, readHtml, readRaw, Plain } from "./read-url";
-import { alternatesFor, feedToText, wpPageHtml, isFeed } from "@/lib/page-alternates";
+import { alternatesFor, feedToText, wpPageHtml, isFeed, emptyForNow, saysNothingOpen } from "@/lib/page-alternates";
 import { parseListText, fileLeads } from "./curated";
 import { htmlToText } from "@/lib/application-text";
 import { readRfpSignal } from "./rfp-tips";
@@ -268,7 +268,7 @@ export async function readSignal(signalId: string, text: string, budget: Budget,
  * link addresses carry tracking codes that change without the page changing.
  * Anything that is not HTML (a PDF) is read as plain text.
  */
-export async function readPage(url: string, instead: string): Promise<{ text: string; plain: string; url: string; via?: string }> {
+export async function readPage(url: string, instead: string, opts: { allowEmpty?: boolean } = {}): Promise<{ text: string; plain: string; url: string; via?: string; empty?: "stated" | "bare" }> {
   const enough = (t: string) => t.split(/\s+/).filter(Boolean).length >= 40;
   let html: string | null = null, finalUrl = url, failure: unknown = null;
   try {
@@ -296,21 +296,33 @@ export async function readPage(url: string, instead: string): Promise<{ text: st
       if (text && enough(text)) return { text, plain: text, url: finalUrl, via: alt };
     } catch { /* try the next one */ }
   }
+  // Patch D17: a bid page with nothing posted is healthy, not unreadable. Only the page watch asks for this.
+  if (opts.allowEmpty && html !== null && emptyForNow(htmlToText(html), html)) {
+    const plain = htmlToText(html);
+    return { text: plain, plain, url: finalUrl, empty: saysNothingOpen(plain) ? "stated" : "bare" };
+  }
   throw failure;
 }
 
 /** Re-read one watched page; file a signal when its content has changed. */
 export async function checkPage(s: SourceRow, budget: Budget): Promise<{ changed: boolean; status?: SignalStatus; entries?: number; error?: string }> {
   const now = new Date().toISOString();
-  let page: { text: string; plain: string; url: string };
+  let page: { text: string; plain: string; url: string; empty?: "stated" | "bare" };
   try {
-    page = await readPage(s.address, "It will be tried again on the next run.");
+    page = await readPage(s.address, "It will be tried again on the next run.", { allowEmpty: true });
   } catch (e) {
     const msg = e instanceof Plain ? e.message.replace(/ It will be tried again on the next run\.$/, "") : "The page could not be read.";
     await db.from("signal_source").update({ last_checked_at: now, last_error: msg.slice(0, 300) }).eq("id", s.id);
     return { changed: false, error: msg };
   }
   const hash = createHash("sha256").update(textForFingerprint(page.plain)).digest("hex");
+  // Patch D17: nothing is posted there right now. The page answered, so it is healthy, and when it
+  // says so itself there is nothing to read into entries: no model call. A bare page (a heading and
+  // little else) is read once, and again whenever its few words change, so a one-line posting is not missed.
+  if (page.empty === "stated") {
+    await db.from("signal_source").update({ last_checked_at: now, last_ok_at: now, last_error: null, last_hash: hash }).eq("id", s.id);
+    return { changed: false };
+  }
   if (hash === s.last_hash) {
     await db.from("signal_source").update({ last_checked_at: now, last_ok_at: now, last_error: null }).eq("id", s.id);
     return { changed: false };
