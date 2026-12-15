@@ -183,3 +183,20 @@ export function profileProblem(p: RfpProfile): string | null {
   if (!p.naics.length && !p.keywords.length) return "Add at least one NAICS code or keyword, so the scan knows which notices to look at.";
   return null;
 }
+
+// Patch D18 (14 Dec 2026): a fit judgment belongs to the notice AND to the
+// capabilities text it was judged against. The scan used to reuse a judgment
+// whenever the notice was unchanged, so when Underdogs' placeholder profile
+// was replaced with what its CEO confirmed (media buying in-house, public
+// work on record), 52 notices kept the verdict the placeholder had given them.
+
+/** A short, stable fingerprint of the capabilities text; spacing and letter case do not change it. */
+export function capabilitiesKey(capabilities: string): string {
+  const t = capabilities.toLowerCase().replace(/\s+/g, " ").trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** What a stored judgment is keyed on: the notice as it read, and the capabilities it was weighed against. */
+export const judgedKey = (contentHash: string, capabilities: string): string => `${contentHash}:${capabilitiesKey(capabilities)}`;

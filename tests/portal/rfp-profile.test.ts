@@ -78,3 +78,20 @@ describe("the patch A fields", () => {
     expect(cleanRfpProfile(profileColumns(p))).toEqual(p);
   });
 });
+
+import { capabilitiesKey, judgedKey } from "@/lib/rfp-profile";
+describe("patch D18: a judgment is keyed on the capabilities it was made against", () => {
+  it("changes when the capabilities text changes", () => {
+    const a = judgedKey("abc", "It would team with a media-buying partner.");
+    const b = judgedKey("abc", "It plans and buys media in-house.");
+    expect(a).not.toBe(b);
+    expect(a.startsWith("abc:")).toBe(true);
+  });
+  it("does not change for spacing or letter case", () => {
+    expect(capabilitiesKey("Brand strategy.  Paid media")).toBe(capabilitiesKey(" brand strategy. paid   MEDIA "));
+  });
+  it("never equals the bare notice hash, so a judgment stored before the patch is redone once", () => {
+    expect(judgedKey("abc", "anything")).not.toBe("abc");
+    expect(capabilitiesKey("")).toMatch(/^[0-9a-f]{8}$/);
+  });
+});

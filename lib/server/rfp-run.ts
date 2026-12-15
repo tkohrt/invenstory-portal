@@ -9,7 +9,7 @@ import { judgeFit } from "./rfp-fit";
 import { withAiUsage } from "./ai-usage";
 import { generationConfigured } from "./llm";
 import { rfpEngineOn, getGovReadiness } from "./gov-readiness";
-import { cleanRfpProfile, profileProblem, type RfpProfile } from "@/lib/rfp-profile";
+import { cleanRfpProfile, profileProblem, judgedKey, type RfpProfile } from "@/lib/rfp-profile";
 import { netOf } from "@/lib/rfp-screen-rules";
 import { cleanDelivery, type RfpDelivery } from "@/lib/rfp-delivery";
 import { openTips } from "./rfp-tips";
@@ -143,9 +143,12 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
 
   // 3. Fit: reuse an unchanged notice's earlier fit; otherwise call the model,
   // up to the cap. NAICS matches first, then soonest due (the pull's order).
+  // Patch D18: and only when the capabilities text it was judged against is the one on file now.
+  // A row stored before D18 carries the bare notice hash, so it is judged again once.
+  const keyOf = (contentHash: string) => judgedKey(contentHash, prof.profile.capabilities);
   const reuse = (x: (typeof needFit)[number]) => {
     const p = prior.get(x.c.id);
-    return p && p.fit && p.notice_hash === x.c.content_hash && p.rubric_version === RUBRIC_VERSION ? p : null;
+    return p && p.fit && p.notice_hash === keyOf(x.c.content_hash) && p.rubric_version === RUBRIC_VERSION ? p : null;
   };
   const toCall = needFit.filter(x => !reuse(x));
   const calling = generationConfigured() ? toCall.slice(0, fitCap) : [];
@@ -210,7 +213,7 @@ export async function runRfp(tenantId: string, trigger: "cron" | "admin", userId
         ...notes.filter(n => n !== fitRow.rationale).map(n => ({ gate: "note", reason: n })),
       ],
       lift_class: lift, lift_hours: lift ? LIFT[lift].hours : null,
-      notice_hash: x.c.content_hash,
+      notice_hash: keyOf(x.c.content_hash),
       client_triage: p?.client_triage ?? null, admin_triage: p?.admin_triage ?? null,
       first_seen_at: p?.first_seen_at ?? now.toISOString(),
       verified_at: now.toISOString(),

@@ -239,6 +239,24 @@ JavaScript)" for two weeks. They read fine; nothing was open on them.
 
 No migration.
 
+## Patch D18: a new capabilities text re-judges what the old one judged (14 Dec 2026)
+
+The scan reused a fit judgment whenever the notice was unchanged
+(`notice_hash === content_hash`), whatever the client's profile said. When
+Underdogs' placeholder capabilities were replaced with what its CEO confirmed,
+a scan reused 52 judgments made against the placeholder, including notices
+marked Low because "the profile states it does not buy media".
+
+- `judgedKey(contentHash, capabilities)` (lib/rfp-profile.ts, pure, tested) is
+  what `rfp_eligible.notice_hash` now stores: the notice hash, a colon, and an
+  8-character fingerprint of the capabilities text (case and spacing ignored).
+- `runRfpScan` reuses a judgment only when that key matches. Rows written
+  before D18 hold the bare notice hash, so each is judged again once, at up to
+  the client's fit cap per run, most urgent first; the rest keep their old
+  verdict until their turn. Codes, keywords and deal-breakers are rules, not
+  model judgments, and already apply fresh on every run.
+- `notice_hash` is read nowhere else. No migration.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.
