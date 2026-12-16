@@ -130,3 +130,19 @@ describe("patch D15: a newer posting whose deadline has passed", () => {
     expect(oneRowPerRfp([row], posting, [{ ...open, dueAt: null }], { now })).toHaveLength(1);
   });
 });
+
+describe("patch D19: what the client last saw travels with the RFP, not the posting", () => {
+  const now = new Date("2026-12-15T15:00:00Z");
+  const mk = (id: string, shownFit?: string) => ({ noticeId: id, solicitation: "W9124D27QA004", agency: "DEPT OF DEFENSE", url: `https://sam.gov/opp/${id}/view`, firstSeenAt: "2026-12-01T00:00:00Z", clientTriage: null, dueAt: "2026-12-29T17:00:00Z", ...(shownFit ? { shownFit } : {}) });
+  it("carries a fit shown on an older posting onto the row that represents the RFP now", () => {
+    const older = mk("older", "Low"), newer = mk("newer");
+    const posting = new Map([
+      [older, { id: "older", solicitation: older.solicitation, agency: older.agency, url: older.url, postedAt: "2026-12-01T00:00:00Z" }],
+      [newer, { id: "newer", solicitation: newer.solicitation, agency: newer.agency, url: newer.url, postedAt: "2026-12-10T00:00:00Z" }],
+    ]);
+    const out = oneRowPerRfp([older, newer], posting, [], { now });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.noticeId).toBe("newer");
+    expect(out[0]!.shownFit).toBe("Low");
+  });
+});

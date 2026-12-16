@@ -24,6 +24,8 @@ export interface EmailRow {
   rationale: string | null; clientQuote: string | null;
   checks: string[]; scoutNote: string | null;
   firstSeenAt: string; statedValue: number | null; clientTriage: string | null;
+  /** Patch D19: the fit this RFP carried in the client's last email that showed it; null or absent when it never appeared. */
+  shownFit?: string | null;
 }
 export interface EmailWatch { org: string; item: string | null; nextWindow: string | null; monitorUrl: string | null }
 export interface EmailInput {
@@ -35,6 +37,8 @@ export interface EmailInput {
   portalUrl: string;
   /** Patch D11: open notices set aside by the rules before any fit was judged (outside the area, wrong kind of work). */
   alsoReviewed?: number;
+  /** Patch D19: true when earlier editions to this audience are on record, so `shownFit` can be trusted to mean "seen before". */
+  hasShown?: boolean;
 }
 // Patch D11 (Shane, 11 December): every email carries everything open that
 // was judged, by fit: Best fits (High, top picks first in gold), Medium fits,
@@ -44,10 +48,14 @@ export interface EmailInput {
 export interface EmailPlan {
   best: EmailRow[]; medium: EmailRow[]; low: EmailRow[]; lowMore: number;
   topIds: string[]; newIds: string[]; alsoReviewed: number;
+  /** Patch D19: rated higher now than in the client's last email that showed it. */
+  movedIds: string[];
   early: (EmailWatch & { opens: string })[];
   monday: boolean;
 }
-export interface RenderedEmail { subject: string; html: string; text: string; noticeIds: string[]; counts: Record<string, number> }
+export interface RenderedEmail { subject: string; html: string; text: string; noticeIds: string[]; counts: Record<string, number>;
+  /** Patch D19: the fit each shown notice carried in this edition, kept with it so the next one can tell what moved. */
+  fits: Record<string, string> }
 
 export const EARLY_DAYS = 60, MAX_PER_SECTION = 60, MAX_LOW = 15, MAX_TOP = 3, TOP_MIN_DAYS = 5;
 export const TAG_YELLOW_DAYS = 14, TAG_BLUE_DAYS = 30;
@@ -67,6 +75,31 @@ export function isTopCandidate(r: EmailRow, today: Date): boolean {
   return r.fit === "High" && r.checks.length === 0 && d !== null && d >= TOP_MIN_DAYS;
 }
 
+// Patch D19 (15 Dec 2026): when Underdogs' capabilities were corrected, an RFP the client had seen as
+// a low fit became a best fit, and nothing in the email said so: it was not "New", it just sat higher.
+const FIT_RANK: Record<string, number> = { Low: 0, Medium: 1, High: 2 };
+/** Rated higher now than when the client last saw it. */
+export const movedUp = (shown: string | null | undefined, now: string | null | undefined): boolean =>
+  !!shown && !!now && shown in FIT_RANK && now in FIT_RANK && FIT_RANK[now]! > FIT_RANK[shown]!;
+
+/**
+ * What each notice was rated in the latest edition that showed it. Editions
+ * are given oldest first. One sent before D19 has no `fits` on record; its
+ * ids were stored best first, then medium, then low, so the counts say which
+ * is which.
+ */
+export function shownFits(editions: { notice_ids: string[] | null; counts: Record<string, unknown> | null }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of editions) {
+    const ids = e.notice_ids ?? [], c = e.counts ?? {};
+    const fits = c.fits && typeof c.fits === "object" ? c.fits as Record<string, unknown> : null;
+    if (fits) { for (const [id, f] of Object.entries(fits)) if (typeof f === "string" && f in FIT_RANK) out.set(id, f); continue; }
+    if (typeof c.best !== "number" || typeof c.medium !== "number") continue;   // an older layout: no fit to read back
+    ids.forEach((id, k) => out.set(id, k < (c.best as number) ? "High" : k < (c.best as number) + (c.medium as number) ? "Medium" : "Low"));
+  }
+  return out;
+}
+
 /** What goes in. Empty sections are left out; an edition with nothing in it is not sent. */
 export function planEmail(i: EmailInput): EmailPlan {
   const now = i.today.getTime();
@@ -83,7 +116,12 @@ export function planEmail(i: EmailInput): EmailPlan {
     .sort((a, b) => a.opens.localeCompare(b.opens)).slice(0, 10);
   return {
     best, medium, low: lowAll.slice(0, MAX_LOW), lowMore: Math.max(0, lowAll.length - MAX_LOW),
-    topIds: top, newIds: live.filter(r => Date.parse(r.firstSeenAt) > since).map(r => r.noticeId),
+    topIds: top,
+    // Patch D19: new to the reader is what arrived since their last email, and also a best or medium
+    // fit that was on file before it but never shown to them (it was unjudged then, or below the list).
+    // An RFP they have been shown is never New again, even when a newer posting of it arrives: it is Moved up, or untagged.
+    newIds: live.filter(r => !r.shownFit && (Date.parse(r.firstSeenAt) > since || (!!i.hasShown && r.fit !== "Low"))).map(r => r.noticeId),
+    movedIds: live.filter(r => movedUp(r.shownFit, r.fit)).map(r => r.noticeId),
     alsoReviewed: i.alsoReviewed ?? 0, early, monday: i.today.getUTCDay() === 1,
   };
 }
@@ -149,6 +187,8 @@ export function dueTag(r: EmailRow, today: Date): string {
     : `<span style="${PILL};background:#e3f0fb;color:#1d4f7a;border:1px solid #b9d6ee">${when}</span>`;
 }
 const NEW_TAG = `<span style="${PILL};background:#eef4ef;color:#1f4d2e;border:1px solid #cfe1d4">New</span>`;
+// Patch D19: violet, apart from the due-date yellow and blue and the green New.
+const MOVED_TAG = `<span style="${PILL};background:#f1ecfa;color:#4a2d7a;border:1px solid #d6c8ef">Moved up</span>`;
 /** The fit reader writes about "the client"; the client reads "you", with the verb agreeing ("the client sells" becomes "you sell"). */
 const IRREGULAR: Record<string, string> = { has: "have", is: "are", was: "were", does: "do", focuses: "focus" };
 const plural = (v: string) => IRREGULAR[v] ?? (/(ss|sh|ch|x|z)es$/.test(v) ? v.slice(0, -2) : /[^s]s$/.test(v) && !/(ous|ss|us|is)$/.test(v) ? v.slice(0, -1) : v);
@@ -237,7 +277,7 @@ function cardHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
     ${top ? `<div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:#9a6d00;margin-bottom:3px">&#9733; TOP PICK</div>` : ""}
     <div style="font-size:15px;font-weight:600">${titleHref ? `<a href="${esc(titleHref)}" style="color:#1f4d2e">${esc(r.title)}</a>` : esc(r.title)}</div>
     <div style="font-size:13px;color:#333;margin-top:2px">${esc(buyer)}</div>
-    <div style="font-size:13px;margin-top:4px"><b>${esc(shortDue(r, i.today))}</b>${dueTag(r, i.today)}${p.newIds.includes(r.noticeId) ? NEW_TAG : ""}${r.solicitation ? `<span style="color:#666"> · ${esc(r.solicitation)}</span>` : ""}</div>
+    <div style="font-size:13px;margin-top:4px"><b>${esc(shortDue(r, i.today))}</b>${dueTag(r, i.today)}${p.newIds.includes(r.noticeId) ? NEW_TAG : p.movedIds.includes(r.noticeId) ? MOVED_TAG : ""}${r.solicitation ? `<span style="color:#666"> · ${esc(r.solicitation)}</span>` : ""}</div>
     ${why ? `<div style="font-size:13px;margin-top:6px">${why}${quote}</div>` : ""}
     ${flags}
     <div style="margin-top:9px">
@@ -253,7 +293,7 @@ function lowHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
   const href = safeUrl(r.url) ?? (i.view ? i.view(r.noticeId) : null);
   const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""), i.client)) : "";
   return `<tr><td style="padding:9px 0;border-top:1px solid #e6e6e6;font-size:13px;vertical-align:top">
-    ${href ? `<a href="${esc(href)}" style="color:#1f4d2e;font-weight:600">${esc(r.title)}</a>` : `<b>${esc(r.title)}</b>`}${dueTag(r, i.today)}${p.newIds.includes(r.noticeId) ? NEW_TAG : ""}
+    ${href ? `<a href="${esc(href)}" style="color:#1f4d2e;font-weight:600">${esc(r.title)}</a>` : `<b>${esc(r.title)}</b>`}${dueTag(r, i.today)}${p.newIds.includes(r.noticeId) ? NEW_TAG : p.movedIds.includes(r.noticeId) ? MOVED_TAG : ""}
     <div style="color:#555;margin-top:2px">${esc([r.agency, shortDue(r, i.today)].filter(Boolean).join(" · "))}</div>
     ${why ? `<div style="color:#444;margin-top:2px">${why}</div>` : ""}
   </td><td style="padding:9px 0 9px 8px;border-top:1px solid #e6e6e6;white-space:nowrap;vertical-align:top;text-align:right">${votes(r, i, true)}</td></tr>`;
@@ -268,7 +308,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   const readable = (r: EmailRow): EmailRow => ({ ...r, title: cutTitle(r.title, displayTitle(r.title)), agency: displayAgency(r.agency) });
   const p: EmailPlan = { ...plan, best: plan.best.map(readable), medium: plan.medium.map(readable), low: plan.low.map(readable) };
   const date = longDate(i.today);
-  const counts = { best: p.best.length, medium: p.medium.length, low: p.low.length + p.lowMore, top: p.topIds.length, new: p.newIds.length, early: p.early.length };
+  const counts = { best: p.best.length, medium: p.medium.length, low: p.low.length + p.lowMore, top: p.topIds.length, new: p.newIds.length, moved: p.movedIds.length, early: p.early.length };
   const subject = `RFPs for ${i.client}, ${date}: ${counts.best} best fit${counts.best === 1 ? "" : "s"}, ${counts.medium} medium, ${counts.low} low`;
   const early = p.early.map(w => `<tr><td style="padding:8px 0;border-top:1px solid #e6e6e6;font-size:13px"><b>${esc(w.org)}</b>${w.item ? `: ${esc(w.item)}` : ""}<br/>Window expected around ${esc(w.opens)}${safeUrl(w.monitorUrl) ? ` · <a href="${esc(safeUrl(w.monitorUrl)!)}" style="color:#1f4d2e">where it will post</a>` : ""}</td></tr>`).join("");
   const more = p.lowMore ? `<tr><td colspan="2" style="padding:9px 0;border-top:1px solid #e6e6e6;font-size:13px;color:#555">And ${p.lowMore} more low fit${p.lowMore === 1 ? "" : "s"}. <a href="${esc(i.portalUrl)}" style="color:#1f4d2e">See them all in the portal</a>.</td></tr>` : "";
@@ -278,7 +318,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   <p style="font-size:12px;color:#777;margin:0">For Granted RFP Engine${p.monday ? " · Monday edition, including the weekend" : ""}</p>
   <h1 style="font-size:21px;margin:6px 0 4px">RFPs for ${esc(i.client)}</h1>
   <p style="margin:0;color:#555;font-size:14px">${esc(date)}. Everything open that we have reviewed for you, best first. Each title opens the RFP itself; <b>For Granted overview</b> gives the details, the documents and the buyer in one place. Tap <b>Worth a look</b> or <b>Not for us</b> on any row: we see every vote and use it to tune your search.</p>
-  <p style="margin:8px 0 0;color:#555;font-size:13px">${legendPill("#fff1b8", "#6b4e00", "#f0d36b", "Yellow")} due within 14 days · ${legendPill("#e3f0fb", "#1d4f7a", "#b9d6ee", "Blue")} due within 30 days · ${legendPill("#eef4ef", "#1f4d2e", "#cfe1d4", "New")} since your last email</p>
+  <p style="margin:8px 0 0;color:#555;font-size:13px">${legendPill("#fff1b8", "#6b4e00", "#f0d36b", "Yellow")} due within 14 days · ${legendPill("#e3f0fb", "#1d4f7a", "#b9d6ee", "Blue")} due within 30 days · ${legendPill("#eef4ef", "#1f4d2e", "#cfe1d4", "New")} since your last email${p.movedIds.length ? ` · ${legendPill("#f1ecfa", "#4a2d7a", "#d6c8ef", "Moved up")} rated higher than in your last email` : ""}</p>
   ${section("Best fits", "High fit with what you sell. Top picks, outlined in gold, have nothing left to check and time to respond.", p.best.map(r => cardHtml(r, i, p)).join(""))}
   ${section("Medium fits", "Work you sell, in a setting you have not shipped yet, or with a gate to check.", p.medium.map(r => cardHtml(r, i, p)).join(""))}
   ${section("Low fits", "Reviewed and set aside, so you can see the breadth of what we looked at.", p.low.map(r => lowHtml(r, i, p)).join("") + more)}
@@ -288,7 +328,7 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
   <p style="margin-top:8px;font-size:12px;color:#777">Sent by For Granted. Reply to this email with anything we should know, or to change who receives it.</p>
 </div></body></html>`;
   const d = (r: EmailRow) => { const n = daysUntil(r, i.today); return n !== null && n < TAG_BLUE_DAYS ? ` [${n <= 0 ? "due today" : n === 1 ? "due tomorrow" : `due in ${n} days`}]` : ""; };
-  const textCard = (r: EmailRow) => `- ${p.topIds.includes(r.noticeId) ? "TOP PICK: " : ""}${r.title}${r.agency ? ` (${r.agency})` : ""}${p.newIds.includes(r.noticeId) ? " [new]" : ""}\n  ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${toYou(r.rationale, i.client)}` : ""}\n  👍 Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  👎 Not for us: ${i.link(r.noticeId, "not_for_us")}`;
+  const textCard = (r: EmailRow) => `- ${p.topIds.includes(r.noticeId) ? "TOP PICK: " : ""}${r.title}${r.agency ? ` (${r.agency})` : ""}${p.newIds.includes(r.noticeId) ? " [new]" : p.movedIds.includes(r.noticeId) ? " [moved up]" : ""}\n  ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  Open the RFP source: ${r.url}` : ""}${i.view ? `\n  For Granted overview: ${i.view(r.noticeId)}` : ""}${r.rationale ? `\n  ${toYou(r.rationale, i.client)}` : ""}\n  👍 Worth a look: ${i.link(r.noticeId, "worth_a_look")}\n  👎 Not for us: ${i.link(r.noticeId, "not_for_us")}`;
   const textLow = (r: EmailRow) => `- ${r.title}${r.agency ? ` (${r.agency})` : ""}, ${shortDue(r, i.today)}${d(r)}${r.url ? `\n  ${r.url}` : ""}\n  👍 ${i.link(r.noticeId, "worth_a_look")}\n  👎 ${i.link(r.noticeId, "not_for_us")}`;
   const text = [
     `RFPs for ${i.client}, ${date}`,
@@ -301,7 +341,9 @@ export function renderEmail(i: EmailInput, plan: EmailPlan): RenderedEmail {
     `Log into the For Granted Portal to see more detail: ${i.portalUrl}`,
   ].filter(Boolean).join("\n\n");
   const noticeIds = [...new Set([...p.best, ...p.medium, ...p.low].map(r => r.noticeId))];
-  return { subject, html, text, noticeIds, counts };
+  const fits: Record<string, string> = {};
+  for (const r of [...p.best, ...p.medium, ...p.low]) if (r.fit) fits[r.noticeId] = r.fit;
+  return { subject, html, text, noticeIds, counts, fits };
 }
 
 /**

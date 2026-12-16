@@ -257,6 +257,30 @@ marked Low because "the profile states it does not buy media".
   model judgments, and already apply fresh on every run.
 - `notice_hash` is read nowhere else. No migration.
 
+## Patch D19: "Moved up" in the client email (15 Dec 2026)
+
+When Underdogs' capabilities were corrected and old judgments redone (D18), an
+RFP the client had seen as a low fit became a best fit, and the email gave no
+sign of it: it was not "New", it just sat higher.
+
+- Each sent edition now keeps its fits: `rfp_email.counts.fits` is
+  `{ noticeId: "High" | "Medium" | "Low" }` (counts is jsonb; no migration).
+  `shownFits(editions)` (lib/rfp-email.ts, pure, tested) reads back what each
+  notice was rated the last time a client edition showed it. An edition sent
+  before D19 has no `fits`; its `notice_ids` were stored best, medium, low, so
+  `counts.best` and `counts.medium` say which is which.
+- `EmailRow.shownFit` is set per posting before postings are merged, and
+  `oneRowPerRfp` carries it onto the row that represents the RFP now, so a
+  newer posting of an RFP the client saw still knows it.
+- `planEmail`: `movedIds` are rows rated higher than `shownFit` (violet
+  "Moved up" tag, "[moved up]" in the text version, a legend entry only when
+  something moved). `newIds` also takes a best or medium fit that was on file
+  before the last edition but never shown to the client (`hasShown`), and
+  never an RFP the client has been shown, even when a newer posting of it
+  arrived since (the VA outreach notice: seen as Low, reposted, now Medium).
+- Client editions and previews use the client's history; For Granted's
+  internal review editions do not show the tag.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.

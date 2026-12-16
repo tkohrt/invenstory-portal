@@ -85,7 +85,9 @@ export function groupPostings<T extends Posting>(shown: T[], known: Posting[] = 
 }
 
 /** What a result row needs for this. */
-export interface RowLike { noticeId: string; solicitation: string | null; agency: string | null; url: string | null; firstSeenAt: string; clientTriage: string | null; dueAt?: string | null; rationale?: string | null; checks?: string[] }
+export interface RowLike { noticeId: string; solicitation: string | null; agency: string | null; url: string | null; firstSeenAt: string; clientTriage: string | null; dueAt?: string | null; rationale?: string | null; checks?: string[];
+  /** Patch D19: the fit this posting carried in the client's last email that showed it. */
+  shownFit?: string | null }
 
 /**
  * Patch D9: one row per RFP. The newest posting is shown and carries any vote
@@ -121,7 +123,10 @@ export function oneRowPerRfp<R extends RowLike>(rows: R[], posting: Map<R, Posti
       if (st.standing === "blocked") continue;
       if (checks) checks = [...checks.filter(c => !/^Set aside for /i.test(c)), ...(st.standing === "check" ? [setAsideCheck(codes, opts.answers ?? {}) ?? st.reason] : [])];
     }
-    out.push({ ...best.row, clientTriage: triage, ...(checks ? { checks } : {}) });
+    // Patch D19: what the client last saw for this RFP, on whichever posting carried it then (the best of them).
+    const SHOWN = ["High", "Medium", "Low"];
+    const shown = g.members.map(m => m.row.shownFit).filter((f): f is string => !!f).sort((a, b) => SHOWN.indexOf(a) - SHOWN.indexOf(b))[0];
+    out.push({ ...best.row, clientTriage: triage, ...(checks ? { checks } : {}), ...(shown ? { shownFit: shown } : {}) });
   }
   return out;
 }

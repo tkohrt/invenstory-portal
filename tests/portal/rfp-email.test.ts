@@ -177,3 +177,76 @@ describe("patch D16: the heading", () => {
     expect(r.html + r.text).not.toContain("Government RFPs");
   });
 });
+
+import { movedUp, shownFits } from "@/lib/rfp-email";
+describe("patch D19: Moved up", () => {
+  it("is a higher fit than the client last saw", () => {
+    expect(movedUp("Low", "High")).toBe(true);
+    expect(movedUp("Low", "Medium")).toBe(true);
+    expect(movedUp("Medium", "High")).toBe(true);
+    expect(movedUp("High", "High")).toBe(false);
+    expect(movedUp("High", "Low")).toBe(false);
+    expect(movedUp(null, "High")).toBe(false);
+    expect(movedUp(undefined, "High")).toBe(false);
+  });
+  it("reads an older edition's fits back from the order its ids were stored in", () => {
+    const m = shownFits([{ notice_ids: ["a", "b", "c", "d", "e"], counts: { best: 2, medium: 1, low: 2, top: 1 } }]);
+    expect([...m]).toEqual([["a", "High"], ["b", "High"], ["c", "Medium"], ["d", "Low"], ["e", "Low"]]);
+  });
+  it("prefers the fits an edition recorded, and the latest edition wins", () => {
+    const m = shownFits([
+      { notice_ids: ["a", "b"], counts: { best: 1, medium: 0, low: 1 } },
+      { notice_ids: ["a"], counts: { best: 0, medium: 1, low: 0, fits: { a: "Medium" } } },
+    ]);
+    expect(m.get("a")).toBe("Medium");
+    expect(m.get("b")).toBe("Low");
+  });
+  it("reads nothing back from the layout before fits were sections", () => {
+    expect(shownFits([{ notice_ids: ["a"], counts: { best: 1, wide: 0, due: 0 } }]).size).toBe(0);
+  });
+  it("tags what moved up, and never calls it New", () => {
+    const i = { ...input([
+      row("up", { fit: "High", firstSeenAt: "2026-12-01T00:00:00Z", shownFit: "Low" }),
+      row("same", { fit: "High", firstSeenAt: "2026-12-01T00:00:00Z", shownFit: "High" }),
+      row("arrived", { fit: "Medium", firstSeenAt: "2026-12-14T00:00:00Z" }),
+    ]), lastSentAt: "2026-12-11T21:43:00Z", hasShown: true };
+    const p = planEmail(i);
+    expect(p.movedIds).toEqual(["up"]);
+    expect(p.newIds).toEqual(["arrived"]);
+    const r = renderEmail(i, p);
+    expect(r.html).toContain(">Moved up</span>");
+    expect(r.html).toContain("rated higher than in your last email");
+    expect(r.text).toContain("[moved up]");
+    expect(r.counts.moved).toBe(1);
+    expect(r.fits).toEqual({ up: "High", same: "High", arrived: "Medium" });
+  });
+  it("calls a best or medium fit New when it was on file before but never shown", () => {
+    const rows = [
+      row("unseen", { fit: "High", firstSeenAt: "2026-12-01T00:00:00Z" }),
+      row("unseenLow", { fit: "Low", net: null, action: "pass", firstSeenAt: "2026-12-01T00:00:00Z" }),
+    ];
+    const withHistory = planEmail({ ...input(rows), lastSentAt: "2026-12-11T21:43:00Z", hasShown: true });
+    expect(withHistory.newIds).toEqual(["unseen"]);
+    const without = planEmail({ ...input(rows), lastSentAt: "2026-12-11T21:43:00Z" });
+    expect(without.newIds).toEqual([]);
+  });
+  it("leaves the legend alone when nothing moved", () => {
+    const i = input([row("a", { fit: "High" })]);
+    expect(renderEmail(i, planEmail(i)).html).not.toContain("Moved up");
+  });
+});
+
+describe("patch D19: a newer posting of an RFP the client has seen", () => {
+  it("is Moved up when it now rates higher, not New", () => {
+    const i = { ...input([row("repost", { fit: "Medium", firstSeenAt: "2026-12-14T00:00:00Z", shownFit: "Low" })]), lastSentAt: "2026-12-11T21:43:00Z", hasShown: true };
+    const p = planEmail(i);
+    expect(p.newIds).toEqual([]);
+    expect(p.movedIds).toEqual(["repost"]);
+  });
+  it("carries no tag when it rates the same", () => {
+    const i = { ...input([row("repost", { fit: "High", firstSeenAt: "2026-12-14T00:00:00Z", shownFit: "High" })]), lastSentAt: "2026-12-11T21:43:00Z", hasShown: true };
+    const p = planEmail(i);
+    expect(p.newIds).toEqual([]);
+    expect(p.movedIds).toEqual([]);
+  });
+});

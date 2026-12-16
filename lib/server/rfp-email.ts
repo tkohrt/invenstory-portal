@@ -10,7 +10,7 @@ import { feedbackSecret, clientOwnVotes } from "./rfp-feedback";
 import { getRfpProfile } from "./rfp-run";
 import { getGovReadiness } from "./gov-readiness";
 import { recipientsFor } from "@/lib/rfp-delivery";
-import { planEmail, renderEmail, isEmpty, publicNoticeUrl, onlyClientVotes, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
+import { planEmail, renderEmail, isEmpty, publicNoticeUrl, onlyClientVotes, shownFits, type EmailRow, type EmailWatch } from "@/lib/rfp-email";
 import { signFeedback, signView } from "@/lib/rfp-token";
 
 const RESEND_KEY = process.env.RESEND_API_KEY;
@@ -28,7 +28,15 @@ interface Joined {
     posted_at: string | null; description: string | null; notice_type_raw: string | null; set_aside: string | null } | null;
 }
 
-async function gatherRows(tenantId: string, asClient: boolean): Promise<EmailRow[]> {
+/** Patch D19: what the client was shown before, and how each notice was rated the last time it appeared. */
+async function clientShown(tenantId: string): Promise<{ any: boolean; fits: Map<string, string> }> {
+  const { data } = await db.from("rfp_email").select("notice_ids, counts, sent_at").eq("tenant_id", tenantId).eq("kind", "client").eq("status", "sent")
+    .order("sent_at", { ascending: false }).limit(60);
+  const editions = ((data ?? []) as { notice_ids: string[] | null; counts: Record<string, unknown> | null }[]).reverse();   // oldest first
+  return { any: editions.length > 0, fits: shownFits(editions) };
+}
+
+async function gatherRows(tenantId: string, asClient: boolean, shown?: Map<string, string>): Promise<EmailRow[]> {
   const { data, error } = await db.from("rfp_eligible")
     .select("notice_id, action, fit, net, region, rationale, evidence, gate_checks, first_seen_at, stated_value, client_triage, rfp_notice(title, agency, due_at, due_date_only, description_url, solicitation_number, raw, posted_at, description, notice_type_raw, set_aside, rfp_source(license_class))")
     .eq("tenant_id", tenantId).not("fit", "is", null).limit(800);
@@ -62,7 +70,8 @@ async function gatherRows(tenantId: string, asClient: boolean): Promise<EmailRow
   // Patch D15: in what the client receives, only the client's own Worth a look votes show as theirs.
   // Done before merging postings, so For Granted's vote on an older posting is not carried forward either.
   const own = asClient ? await clientOwnVotes(tenantId).catch(() => new Set<string>()) : null;
-  const rows = own ? onlyClientVotes(out, own) : out;
+  // Patch D19: each posting remembers how the client last saw it, before postings are merged.
+  const rows = (own ? onlyClientVotes(out, own) : out).map(r => shown?.has(r.noticeId) ? { ...r, shownFit: shown.get(r.noticeId)! } : r);
   const post = new Map(rows.map((r, k) => [r, posting.get(out[k])!]));
   return oneRowPerRfp(rows, post, await otherPostings(rows), { answers: gov?.answers ?? {} });
 }
@@ -126,13 +135,16 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
 
   let rows: EmailRow[];
   // A preview shows what the client would get, so it follows the client's rule too.
-  try { rows = await gatherRows(tenantId, who.kind !== "internal"); } catch (e) {
+  // Patch D19: the client's own history decides "Moved up"; For Granted's review copies do not use it.
+  const shown = who.kind !== "internal" ? await clientShown(tenantId).catch(() => null) : null;
+  try { rows = await gatherRows(tenantId, who.kind !== "internal", shown?.fits); } catch (e) {
     await finish({ error: String(e).slice(0, 500) });
     return { ok: false, status: "failed", message: "The results could not be read." };
   }
   const secret = feedbackSecret();
   const input = {
     client, today: now, lastSentAt, rows, watches: await gatherWatches(tenantId), portalUrl: APP_URL, alsoReviewed: await countAlsoReviewed(tenantId, now),
+    hasShown: !!shown?.any,
     link: (noticeId: string, verdict: "worth_a_look" | "not_for_us") =>
       `${APP_URL}/api/rfp/feedback?t=${encodeURIComponent(signFeedback(secret, { tenantId, noticeId, verdict, emailId: who.kind === "preview" ? null : emailId }, now))}`,
     // Patch D3: the private RFP page, signed for this client and notice.
@@ -147,7 +159,7 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
   const r = renderEmail(input, plan);
   const subject = who.kind === "client" ? r.subject : `[${who.kind === "preview" ? "Preview" : "Review before the client sees it"}] ${r.subject}`;
   if (!RESEND_KEY) {
-    await finish({ subject, counts: r.counts, notice_ids: r.noticeIds, error: "RESEND_API_KEY is not set" });
+    await finish({ subject, counts: { ...r.counts, fits: r.fits }, notice_ids: r.noticeIds, error: "RESEND_API_KEY is not set" });
     return { ok: false, status: "failed", message: "Email is not configured (RESEND_API_KEY)." };
   }
   let sent = false, err: string | null = null;
@@ -160,7 +172,8 @@ export async function sendRfpEmail(tenantId: string, opts: { preview?: string | 
     sent = res.ok;
     if (!res.ok) err = `Resend ${res.status}: ${(await res.text()).slice(0, 300)}`;
   } catch (e) { err = String(e).slice(0, 300); }
-  await finish({ subject, counts: r.counts, notice_ids: r.noticeIds, status: sent ? "sent" : "failed", error: err });
+  // Patch D19: each notice's fit is kept with the edition, so the next one can tell what moved up.
+  await finish({ subject, counts: { ...r.counts, fits: r.fits }, notice_ids: r.noticeIds, status: sent ? "sent" : "failed", error: err });
   // The review gate counts down only on a real internal edition.
   if (sent && who.kind === "internal" && prof.delivery.internalLeft > 0) {
     await db.from("rfp_profile").update({ email_internal_left: Math.max(0, prof.delivery.internalLeft - 1) }).eq("tenant_id", tenantId);
