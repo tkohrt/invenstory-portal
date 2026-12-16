@@ -281,6 +281,11 @@ sign of it: it was not "New", it just sat higher.
 - Client editions and previews use the client's history; For Granted's
   internal review editions do not show the tag.
 
+- **The "From your profile" line stands apart (patch D20).** In the RFP email
+  card and on the RFP page the client's own words sit in their own block under
+  the fit reason: a small gap, italic, with a thin rule on the left. It is a
+  `<div>`, not a `<br/><span>`, so mail clients keep the gap.
+
 ## When working here
 1. Clone into a folder named `invenstory-portal`.
 2. Make changes; keep every service-role tenant-table call scoped or `// tenant-safe:` annotated.

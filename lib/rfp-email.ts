@@ -261,7 +261,7 @@ function cardHtml(r: EmailRow, i: EmailInput, p: EmailPlan): string {
   const top = p.topIds.includes(r.noticeId);
   const buyer = [r.agency, r.contactName ? `Contact: ${r.contactName}${r.contactEmail ? ` (${r.contactEmail})` : ""}` : null].filter(Boolean).join(". ");
   const why = r.rationale ? esc(toYou(r.rationale.replace(/\s*\(quotes not found word for word\)$/, ""), i.client)) : "";
-  const quote = r.clientQuote ? `<br/><span style="color:#555">From your profile: &ldquo;${esc(r.clientQuote)}&rdquo;</span>` : "";
+  const quote = r.clientQuote ? `<div style="margin-top:8px;padding-left:10px;border-left:3px solid #d9e4dc;color:#555;font-style:italic">From your profile: &ldquo;${esc(r.clientQuote)}&rdquo;</div>` : "";
   const flags = [
     ...r.checks.slice(0, 3).map(c => `Check: ${esc(toYou(c, i.client).replace(/ for this client\./, " for you."))}`),
     r.statedValue ? `Stated value about ${money(r.statedValue)}` : null,
